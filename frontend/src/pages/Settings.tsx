@@ -12,19 +12,27 @@
  * - 每日复习上限：`review_service` 在 due/submit/stats 三处读取（后端已接线）
  * - 邮件开关/发送时间：`reminder_tasks` 每小时按用户小时过滤（后端已接线）
  * - 外观类偏好：只进 localStorage（`utils/devicePrefs.ts`），不落库
+ * - 三条清洗开关（内容与生成组）：**只在"跑清洗"那一刻读**（`clean_tasks` →
+ *   `clean_rules`）。改设置**不会**回头重跑已有笔记，所以打开开关只对之后
+ *   清洗的文档生效 —— 存量笔记要重新清洗才用得上（`使用时的想法.txt:5-8` 的
+ *   三条诉求在那里各有一个开关，C4 只改文案与样本，不改默认值）。
  *
- * 没接线的项（留存率、清洗规则、内容语言等）**不渲染**，避免假开关。
+ * 没接线的项不渲染，避免假开关。（2026-11 勘误，审计 05-m9：旧注释写「留存率、
+ * 清洗规则、内容语言等不渲染」——三项实际早已接线，那是两个月前的状态；当前六组全部为真开关。）
  */
-import { useEffect, useMemo, useRef, useState, type FocusEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type FocusEvent, type ReactNode } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { exportNotesZip } from '../api/client';
+import { exportAllData } from '../api/export';
 import { getLlmUsage } from '../api/llm';
 import { getReviewStats } from '../api/review';
 import {
+  getBackupStatus,
   getSettings,
   getSettingsUsage,
   patchSettings,
+  triggerBackupNow,
   type SettingsPatchBody,
   type UserSettings,
 } from '../api/settings';
@@ -45,6 +53,44 @@ const SETTINGS_KEY = ['settings'] as const;
 const USAGE_KEY = ['settings', 'usage'] as const;
 const STATS_KEY = ['settings', 'review-stats'] as const;
 const LLM_USAGE_KEY = ['settings', 'llm-usage'] as const;
+const BACKUP_STATUS_KEY = ['settings', 'backup-status'] as const;
+
+/**
+ * 成本展示：`cost` 现在是「**可空 + 分币种**」（2026-11 AI 审计 B 组 / R4）
+ *
+ * ## 为什么必须有这个函数
+ *
+ * 后端修掉「跨币种直接相加」之前，`totals.cost` 是一个数字 —— 它其实是把 USD 与 CNY
+ * 直接加起来的荒唐值（审计实测注入 USD 1.00 + CNY 2.00 得到 3.0，而 `currency`
+ * 还标着 USD）。修好之后：
+ *
+ * - 单币种（现实里的常态）：`cost` 是数字，行为与改造前**逐字不变**
+ * - 多币种：`cost` 是 **null**（后端刻意不给合计数、也不给 0），真相在
+ *   `cost_by_currency` 里，同时 `mixed_currency: true`
+ *
+ * 原来这里直接写 `totals.cost.toFixed(2)` —— 混合币种时会 TypeError。而"只显示一个
+ * 币种的数、把另一个币种的钱悄悄吞掉"正是这次要修的毛病，所以也不能退回取第一个。
+ */
+function formatUsageCost(
+  totals: {
+    cost?: number | null;
+    cost_by_currency?: { [key: string]: number } | null;
+  },
+  currency?: string | null,
+): string {
+  // 单币种：与改造前逐字一致（`3.50 USD`）—— 币种标签仍取顶层 `currency`
+  // （语义已收窄为"当前配置 provider 的币种"；混合币种时后端会把 cost 置 null，
+  //  所以这里用它是安全的）
+  if (totals.cost != null) {
+    return `${totals.cost.toFixed(2)} ${currency ?? ''}`.trim();
+  }
+  const parts = Object.entries(totals.cost_by_currency ?? {}).map(
+    ([currency, amount]) => `${currency} ${amount.toFixed(2)}`,
+  );
+  // 一个币种的金额都算不出来时给破折号：`price_configured` 为 false 的那条分支
+  // 会显示「价格未配置」，所以走到这里一定有至少一个币种有价
+  return parts.length > 0 ? parts.join(' · ') : '—';
+}
 
 const SECTIONS = [
   { id: 'study', no: '01', labelKey: 'settings.nav.study' },
@@ -136,10 +182,18 @@ export default function Settings() {
     queryKey: LLM_USAGE_KEY,
     queryFn: () => getLlmUsage(30),
   });
+  // 备份状态行：直连执行的「立即备份」完成后要能刷新它，所以不用全局缓存时长的
+  // 陈旧兜底 —— refetch 拿的是磁盘上的最新快照事实。
+  const backupQuery = useQuery({
+    queryKey: BACKUP_STATUS_KEY,
+    queryFn: getBackupStatus,
+  });
 
   const [active, setActive] = useState<SectionId>('study');
   const [savedSection, setSavedSection] = useState<SectionId | null>(null);
   const [exporting, setExporting] = useState(false);
+  const [exportingAll, setExportingAll] = useState(false);
+  const [backingUp, setBackingUp] = useState(false);
   const [notifPermission, setNotifPermission] = useState<NotificationPermissionState>(() =>
     getNotificationPermission(),
   );
@@ -309,21 +363,28 @@ export default function Settings() {
     }
   }
 
+  /** blob → 浏览器下载。`revokeObjectURL` 必须在 finally 里：blob URL 会把
+   * 整个文件钉在内存里，不释放的话每次导出都漏一份（页面完全看不出来）。 */
+  function downloadBlob(blob: Blob, filename: string) {
+    const url = URL.createObjectURL(blob);
+    try {
+      const anchor = document.createElement('a');
+      anchor.href = url;
+      anchor.download = filename;
+      document.body.appendChild(anchor);
+      anchor.click();
+      document.body.removeChild(anchor);
+    } finally {
+      URL.revokeObjectURL(url);
+    }
+  }
+
   async function handleExport() {
     setExporting(true);
     try {
       const { blob, filename } = await exportNotesZip('clean');
-      const url = URL.createObjectURL(blob);
-      try {
-        const anchor = document.createElement('a');
-        anchor.href = url;
-        anchor.download = filename ?? 'engramnote-export.zip';
-        document.body.appendChild(anchor);
-        anchor.click();
-        document.body.removeChild(anchor);
-      } finally {
-        URL.revokeObjectURL(url);
-      }
+      // 文件名优先用后端给的（sanitize 规则只有后端一份实现），解析不出来才回退
+      downloadBlob(blob, filename ?? 'engramnote-export.zip');
       toast.success(t('settings.data.exportDone'));
     } catch (error) {
       toast.error(
@@ -332,6 +393,40 @@ export default function Settings() {
       );
     } finally {
       setExporting(false);
+    }
+  }
+
+  async function handleExportAll() {
+    setExportingAll(true);
+    try {
+      const { blob, filename } = await exportAllData();
+      downloadBlob(blob, filename ?? 'engramnote-full-export.zip');
+      toast.success(t('settings.data.exportAllDone'));
+    } catch (error) {
+      toast.error(
+        t('settings.data.exportAllFailed'),
+        error instanceof Error ? error.message : undefined,
+      );
+    } finally {
+      setExportingAll(false);
+    }
+  }
+
+  async function handleBackupNow() {
+    setBackingUp(true);
+    try {
+      // 202：两种模式（入队 / 直连完成）对用户是同一句话 ——
+      // “已触发”；状态行随后刷新，真实进度以快照产物为准。
+      await triggerBackupNow();
+      toast.success(t('settings.data.backupDone'));
+      await backupQuery.refetch();
+    } catch (error) {
+      toast.error(
+        t('settings.data.backupFailed'),
+        error instanceof Error ? error.message : undefined,
+      );
+    } finally {
+      setBackingUp(false);
     }
   }
 
@@ -766,59 +861,53 @@ export default function Settings() {
                 </div>
               </div>
 
-              <div className={styles.row}>
-                <div>
-                  <span className={styles.rowLabel}>{t('settings.content.cleanFormula')}</span>
-                  <p className={styles.hint}>{t('settings.content.cleanFormulaHint')}</p>
-                </div>
-                <div className={styles.control}>
-                  <Toggle
-                    label={t('settings.content.cleanFormula')}
-                    checked={data.content.clean_simplify_formula}
-                    onChange={(checked) =>
-                      save('content', {
-                        content: { clean_simplify_formula: checked },
-                      })
-                    }
-                  />
-                </div>
-              </div>
+              <CleanRuleRow
+                label={t('settings.content.cleanFormula')}
+                hint={t('settings.content.cleanFormulaHint')}
+                before={t('settings.content.cleanFormulaSampleBefore')}
+                after={t('settings.content.cleanFormulaSampleAfter')}
+                checked={data.content.clean_simplify_formula}
+                onChange={(checked) =>
+                  save('content', {
+                    content: { clean_simplify_formula: checked },
+                  })
+                }
+              >
+                <p className={styles.hint}>
+                  <strong>
+                    {data.content.clean_simplify_formula
+                      ? t('settings.content.cleanFormulaStateOn')
+                      : t('settings.content.cleanFormulaStateOff')}
+                  </strong>
+                </p>
+                <p className={styles.hint}>{t('settings.content.cleanFormulaRerun')}</p>
+              </CleanRuleRow>
 
-              <div className={styles.row}>
-                <div>
-                  <span className={styles.rowLabel}>{t('settings.content.cleanSpacing')}</span>
-                  <p className={styles.hint}>{t('settings.content.cleanSpacingHint')}</p>
-                </div>
-                <div className={styles.control}>
-                  <Toggle
-                    label={t('settings.content.cleanSpacing')}
-                    checked={data.content.clean_normalize_spacing}
-                    onChange={(checked) =>
-                      save('content', {
-                        content: { clean_normalize_spacing: checked },
-                      })
-                    }
-                  />
-                </div>
-              </div>
+              <CleanRuleRow
+                label={t('settings.content.cleanSpacing')}
+                hint={t('settings.content.cleanSpacingHint')}
+                before={t('settings.content.cleanSpacingSampleBefore')}
+                after={t('settings.content.cleanSpacingSampleAfter')}
+                checked={data.content.clean_normalize_spacing}
+                onChange={(checked) =>
+                  save('content', {
+                    content: { clean_normalize_spacing: checked },
+                  })
+                }
+              />
 
-              <div className={styles.row}>
-                <div>
-                  <span className={styles.rowLabel}>{t('settings.content.cleanHeadings')}</span>
-                  <p className={styles.hint}>{t('settings.content.cleanHeadingsHint')}</p>
-                </div>
-                <div className={styles.control}>
-                  <Toggle
-                    label={t('settings.content.cleanHeadings')}
-                    checked={data.content.clean_normalize_heading_levels}
-                    onChange={(checked) =>
-                      save('content', {
-                        content: { clean_normalize_heading_levels: checked },
-                      })
-                    }
-                  />
-                </div>
-              </div>
+              <CleanRuleRow
+                label={t('settings.content.cleanHeadings')}
+                hint={t('settings.content.cleanHeadingsHint')}
+                before={t('settings.content.cleanHeadingsSampleBefore')}
+                after={t('settings.content.cleanHeadingsSampleAfter')}
+                checked={data.content.clean_normalize_heading_levels}
+                onChange={(checked) =>
+                  save('content', {
+                    content: { clean_normalize_heading_levels: checked },
+                  })
+                }
+              />
             </div>
           </section>
 
@@ -1038,14 +1127,58 @@ export default function Settings() {
                       <span className={styles.progressText}>
                         {llmUsageQuery.data
                           ? llmUsageQuery.data.price_configured
-                            ? `${llmUsageQuery.data.totals.cost.toFixed(2)} ${
-                                llmUsageQuery.data.currency ?? ''
-                              }`
+                            ? formatUsageCost(
+                                llmUsageQuery.data.totals,
+                                llmUsageQuery.data.currency,
+                              )
                             : t('settings.data.priceUnavailable')
                           : ''}
                       </span>
                     </>
                   )}
+                </div>
+              </div>
+
+              <div className={styles.row}>
+                <div>
+                  <span className={styles.rowLabel}>{t('settings.data.backup')}</span>
+                  <p className={styles.hint}>{t('settings.data.backupHint')}</p>
+                </div>
+                <div className={styles.control}>
+                  {backupQuery.isError ? (
+                    <ReadFailed onRetry={() => backupQuery.refetch()} />
+                  ) : (
+                    <>
+                      <span className={styles.readonly}>
+                        {backupQuery.data
+                          ? backupQuery.data.last_success_at
+                            ? t('settings.data.backupValue', {
+                                time: new Date(backupQuery.data.last_success_at).toLocaleString(
+                                  locale,
+                                ),
+                                count: backupQuery.data.snapshot_count,
+                                size: formatBytes(backupQuery.data.total_size_bytes),
+                              })
+                            : t('settings.data.backupNone')
+                          : t('settings.data.loading')}
+                      </span>
+                      <span className={styles.progressText}>
+                        {backupQuery.data
+                          ? t('settings.data.backupKeep', {
+                              keep: backupQuery.data.retention_keep,
+                            })
+                          : ''}
+                      </span>
+                    </>
+                  )}
+                  <button
+                    className="btn btn-secondary"
+                    type="button"
+                    onClick={handleBackupNow}
+                    disabled={backingUp}
+                  >
+                    {backingUp ? t('settings.data.backupRunning') : t('settings.data.backupNow')}
+                  </button>
                 </div>
               </div>
 
@@ -1062,6 +1195,25 @@ export default function Settings() {
                     disabled={exporting}
                   >
                     {exporting ? t('settings.data.exporting') : t('settings.data.exportAction')}
+                  </button>
+                </div>
+              </div>
+
+              <div className={styles.row}>
+                <div>
+                  <span className={styles.rowLabel}>{t('settings.data.exportAll')}</span>
+                  <p className={styles.hint}>{t('settings.data.exportAllHint')}</p>
+                </div>
+                <div className={styles.control}>
+                  <button
+                    className="btn btn-primary"
+                    type="button"
+                    onClick={handleExportAll}
+                    disabled={exportingAll}
+                  >
+                    {exportingAll
+                      ? t('settings.data.exportingAll')
+                      : t('settings.data.exportAllAction')}
                   </button>
                 </div>
               </div>
@@ -1152,6 +1304,76 @@ function Toggle({
         <span className={styles.switchThumb} />
       </span>
     </label>
+  );
+}
+
+/**
+ * 一条清洗开关 = 标题 + "打开后会变成什么" + 开关 + 可折叠的「改前 / 改后」样本。
+ *
+ * ## 为什么把三条抽成一个组件（C4，2026-11-22）
+ *
+ * 三条的结构完全一致（原来是一段段复制的 `.row`），而这次改动要在每条后面
+ * 各挂一个样本区；复制三份的话，下一处改文案就得记得改三处。
+ *
+ * ## 样本为什么在 `<details>` 里、为什么用 `<pre>`
+ *
+ * - `<details>/<summary>` 是**原生**可折叠控件：键盘 Tab 到得了、Enter/Space
+ *   能开合，读屏念得出"可折叠"。项目里"高级：排期参数"已是同一套
+ *   （`Settings.module.css` 的 `.advanced`），所以不新增样式、不引入 ARIA 模拟控件
+ *   —— `a11y.spec.ts` 的 `findFakeAffordances` 对 `role="button"` 挂非原生元素
+ *   是零容忍的。
+ * - `<pre>` 保住逐字空白：`共 10  台机组` 里那**两个**空格就是整个样本的意义，
+ *   放在普通 `<p>` 里会被 HTML 的空白折叠吃掉（折叠后与原句一模一样）。
+ *   它借用 `.hint` 的**字号与颜色**（等宽字体来自 `<pre>` 自己的 UA 样式）：
+ *   `Settings.module.css` 里没有"样本"这一类，而那个文件不在 C4 的独占清单内，
+ *   所以不新增样式类。将来有人加 `.sample` 时把这里的 `className` 换掉即可。
+ * - 默认收起：样本只是"核对用"，展开三组会把六组设置页撑成两屏。
+ *
+ * ## `children` 用来放"这一条现在是什么状态"之类的补充说明
+ *
+ * 激活中的公式开关要额外说明"默认是关的""存量笔记不会自动重跑"，
+ * 那两句话不属于每条都有的结构，所以由调用方传进来。
+ */
+function CleanRuleRow({
+  label,
+  hint,
+  before,
+  after,
+  checked,
+  onChange,
+  children,
+}: {
+  label: string;
+  hint: string;
+  before: string;
+  after: string;
+  checked: boolean;
+  onChange: (checked: boolean) => void;
+  children?: ReactNode;
+}) {
+  const { t } = useTranslation();
+  return (
+    <>
+      <div className={styles.row}>
+        <div>
+          <span className={styles.rowLabel}>{label}</span>
+          <p className={styles.hint}>{hint}</p>
+          {children}
+        </div>
+        <div className={styles.control}>
+          <Toggle label={label} checked={checked} onChange={onChange} />
+        </div>
+      </div>
+      <details className={styles.advanced}>
+        <summary>{t('settings.content.cleanSample')}</summary>
+        <div className={styles.advancedBody}>
+          <p className={styles.hint}>{t('settings.content.cleanSampleBefore')}</p>
+          <pre className={styles.hint}>{before}</pre>
+          <p className={styles.hint}>{t('settings.content.cleanSampleAfter')}</p>
+          <pre className={styles.hint}>{after}</pre>
+        </div>
+      </details>
+    </>
   );
 }
 

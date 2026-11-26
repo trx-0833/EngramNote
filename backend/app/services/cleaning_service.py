@@ -24,6 +24,9 @@
 - 重复块用 HTML 注释标记而非删除，用户可随时恢复
 - 分块时保留重叠区域，避免语义在边界处断裂
 - 所有清洗操作记录统计信息，便于用户审阅
+- **规则集带版本号**（`CLEAN_RULES_VERSION`，C2 2026-11-22）：规则会变，而
+  产物会落成 `note_versions` 快照（只留 10 个）⇒ 没有版本戳的重跑是
+  **不可追溯的覆盖**。取值规则与"为什么不是哈希"见下方常量处。
 """
 
 import difflib
@@ -38,14 +41,120 @@ settings = get_settings()
 
 
 # ============================================================
+# 清洗规则集版本（C2，2026-11-22）
+# ============================================================
+#
+# ## 为什么需要它
+#
+# `version_service` 的 `auto_clean` 快照**只保留最近 10 个**
+# （`version_service.py:47`），而清洗规则**在变**：C1（2026-11-22）一次改了三处
+# 判据 —— ① `数字+单位` 前缀不再当章节号、② 行内代码内部不再被公式规则改写、
+# ③ 行尾空白真的会被清掉（此前那条规则恒不生效），另加两条降层护栏。
+#
+# 于是"重跑存量"这件事的价值全部取决于一个前提：**事后能说出这篇产物是哪套
+# 规则产的**。没有版本戳时，重跑就是**不可追溯的覆盖** —— 回滚时看着 10 个
+# auto_clean 快照，却不知道哪个"干净"是旧规则的干净、哪个是新规则的干净。
+#
+# ## 取值规则（与 `prompts.PROMPT_VERSIONS` 同一套口径）
+#
+# - 从 `"1"` 开始的**正整数字符串**；
+# - **改行为就升版**：判据、输出、统计键的语义只要变了就 +1。纯注释、日志、
+#   同义重构（输出逐字节不变）**不**升版；
+# - **不加重号后缀**（`"2a"` / `"2.1"`）：版本号唯一的用途是排序与引用，
+#   `"2a"` 在实践中会分裂出第二套排序规则（同 `prompts.py:1469-1472`）。
+#
+# ## 为什么不是"规则代码的哈希"
+#
+# 哈希看着更省事（改代码自动变版本），但它**答不了业务问题**：
+# "v2 比 v1 好多少"需要一个能读懂、能排序、能在评审里说清的编号；而
+# `a3f9c1e2` 既不能排序，也没法在文档里写"我们说的是哪一版"。
+# 这与 `prompts.PROMPT_VERSIONS` 的理由完全一致（`prompts.py:1459-1467`）。
+#
+# ## 各版本的界定
+#
+# - **v1**：C1 之前的规则。**隐式存在**：历史产物没有戳（那一列当时不存在），
+#   而"没有戳"本身就是"由 v1 产出"的证据 —— v2 的代码路径**每次**都会写戳。
+# - **v2**：C1 之后（三处判据修复 + 两条降层护栏）。
+#
+# ## 谁消费它
+#
+# - `version_service.create_version(source=auto_clean)` 写进
+#   `note_versions.clean_rules_version`（这份**快照的内容**是哪套规则产的）；
+# - `tasks/clean_tasks.py` 在 `note.metadata_["clean_rules_version"]` 记"这篇
+#   当前产物是哪套规则产的"，下一次清洗据此给快照打戳（链条因此不会错位一格）；
+# - `scripts/rerun_clean.py`（C3）与将来的报表。
+#
+# ⚠️ 改这里必须同时改 `tests/test_cleaning_rule_version.py` 里的**行为指纹**：
+# 那是"规则变了但版本没升"的兜底闸门（同 `test_prompt_golden.py` 的手法）。
+CLEAN_RULES_VERSION = "2"
+
+#: 规则集 v1 —— C1 之前的规则（隐式）。**只用于给历史产物打戳**，不要拿它当"当前"。
+LEGACY_CLEAN_RULES_VERSION = "1"
+
+#: 版本 → 人话（报表/脚本输出用；不是唯一真相，未知版本照原样打印）
+_RULES_VERSION_LABELS = {
+    LEGACY_CLEAN_RULES_VERSION: "v1（C1 之前的规则，隐式）",
+    CLEAN_RULES_VERSION: "v2（C1：三处判据修复 + 两条降层护栏）",
+}
+
+
+def current_rules_version() -> str:
+    """当前清洗规则集版本 —— 落库、脚本、报表的**唯一**读数入口
+
+    为什么包一层函数而不是让调用方直接读常量：常量是模块级名字，调用方
+    `from ... import CLEAN_RULES_VERSION` 会在 import 时**冻结**旧值
+    （本仓库 `_reset_db_singletons` 那一族缺陷同源）。函数每次读模块属性，
+    永远拿到当前值；测试也只需 patch 一处。
+    """
+    return CLEAN_RULES_VERSION
+
+
+def rules_version_label(version: Optional[str]) -> str:
+    """版本 → 人话；未知/NULL 如实说明（不猜）"""
+    if not version:
+        return "未知（NULL = 本列引入之前的快照）"
+    return _RULES_VERSION_LABELS.get(version, f"v{version}（未在标签表里登记）")
+
+
+def producing_rules_version(note_metadata: Optional[Dict]) -> str:
+    """一篇**既有**清洗产物是由哪一版规则产出的（读 `note.metadata_` 里的戳）
+
+    ## 判据
+
+    - 有戳（本列引入之后跑过清洗）→ 用戳；
+    - 没戳 → `LEGACY_CLEAN_RULES_VERSION`（`"1"`）。
+
+    ## 为什么"没戳"可以直接判成 v1 而不是 NULL
+
+    `clean_rules_version` 的写入是 v2 代码路径的**必然副作用**
+    （`clean_tasks._clean_document` 每次落库都带这个键），所以
+    "跑过 v2 清洗却没有戳"是不可能的；剩下的可能只有"由 v1 清洗过"。
+    这与 `note_versions.clean_rules_version` 那一列"旧行保持 NULL"不冲突：
+    那里 NULL 说的是**快照行**无法判定（当时连列都没有），这里判的是
+    **产物内容**，而产物内容有强证据。
+
+    Args:
+        note_metadata: `Note.metadata_`（可能为 None / 非 dict）
+
+    Returns:
+        str: 规则版本字符串
+    """
+    if isinstance(note_metadata, dict):
+        stamped = note_metadata.get("clean_rules_version")
+        if stamped:
+            return str(stamped)
+    return LEGACY_CLEAN_RULES_VERSION
+
+
+# ============================================================
 # 规则化清洗
 # ============================================================
 
 # 常见页眉页脚模式（可扩展）
 _HEADER_FOOTER_PATTERNS = [
-    re.compile(r"^第\s*\d+\s*页\s*$", re.MULTILINE),           # "第 1 页"
+    re.compile(r"^第\s*\d+\s*页\s*$", re.MULTILINE),  # "第 1 页"
     re.compile(r"^Page\s*\d+\s*$", re.MULTILINE | re.IGNORECASE),  # "Page 1"
-    re.compile(r"^\s*\d+\s*$", re.MULTILINE),                   # 独立数字行（页码）
+    re.compile(r"^\s*\d+\s*$", re.MULTILINE),  # 独立数字行（页码）
     re.compile(r"^<!--\s*page\s*=\s*\d+\s*-->\s*$", re.MULTILINE),  # MinerU 页码标签
 ]
 
@@ -54,7 +163,11 @@ _HEADER_FOOTER_PATTERNS = [
 #     "水印", "watermark", "样本", "SAMPLE", "草稿", "DRAFT",
 #     "仅供内部使用", "内部资料", "CONFIDENTIAL",
 # ]
-_WATERMARK_KEYWORDS = ["仅供内部使用", "内部资料", "CONFIDENTIAL", ]
+_WATERMARK_KEYWORDS = [
+    "仅供内部使用",
+    "内部资料",
+    "CONFIDENTIAL",
+]
 
 
 # ============================================================
@@ -120,6 +233,8 @@ def simplify_inline_math(line: str) -> Tuple[str, int]:
 
     ## 判据（全部满足才改）
 
+    0. **不在行内代码里** —— `` `…` `` 内部是代码，逐字节不动
+       （`` `$a \\times b$` `` 是"一段讲公式的代码/示例"，不是公式本身）；
     1. 是行内公式 `$…$`（不是 `$$` 块）；
     2. 里面**没有** `\\` / `^` / `_` / `{` / `}`（即没有命令、上下标、分组）；
     3. 去掉白名单命令替换后，剩下的字符**只有** `0-9A-Za-z`、空格、
@@ -134,6 +249,14 @@ def simplify_inline_math(line: str) -> Tuple[str, int]:
     拍平成 `a/b` 丢了分组，或把 `x^2` 变成 `x2`）比不改严重得多 ——
     而清洗副本同时是"可编辑的 Markdown"与"公式的来源"。所以命令走白名单、
     结构字符一出现就整条放弃。
+
+    ## 为什么先把行内代码 stash 起来（2026-11-22，P1-3）
+
+    判据 0 原先只写在文件头的边界里（"行内代码内部不碰"），**实现没接线**：
+    `_INLINE_CODE_RE` 只被 `normalize_spacing` 用过，于是 `` `$a \\times b$` ``
+    被改成了 `` `a*b` `` —— 把用户文档里**讲公式的示例代码**改坏。
+    修法与 `normalize_spacing` 同一套：先用 `_INLINE_CODE_RE` 挖出来占位，
+    处理完再放回。占位符不含 `$` / 反引号，不会被 `_INLINE_MATH_RE` 二次命中。
     """
     changed = 0
 
@@ -182,7 +305,24 @@ def simplify_inline_math(line: str) -> Tuple[str, int]:
         changed += 1
         return simplified
 
-    return _INLINE_MATH_RE.sub(_replace, line), changed
+    # 行内代码先挖出来占位：`` `…` `` 内部是**代码**，逐字节不动（判据 0）。
+    # 与 `normalize_spacing` 同一套 stash / restore 模式，哨兵含 `\x00`，
+    # 正文里不可能出现 ⇒ 不会和真内容撞车。
+    placeholders: List[str] = []
+
+    def _stash(match: re.Match) -> str:
+        placeholders.append(match.group(0))
+        return f"\x00{len(placeholders) - 1}\x00"
+
+    stashed = _INLINE_CODE_RE.sub(_stash, line)
+    simplified_line = _INLINE_MATH_RE.sub(_replace, stashed)
+    if not placeholders:
+        return simplified_line, changed
+
+    def _restore(match: re.Match) -> str:
+        return placeholders[int(match.group(1))]
+
+    return re.sub(r"\x00(\d+)\x00", _restore, simplified_line), changed
 
 
 #: 数字/字母与中文之间的**多余**空格（≥2 个才动，见下）
@@ -255,11 +395,35 @@ _ATX_HEADING_RE = re.compile(r"^(#{1,6})(\s+)(.*)$")
 #: 标题里开头的编号：`1.2`、`1.2.3`、`一、`、`（1）`、`第 1 章`…
 _HEADING_NUMBER_RE = re.compile(
     r"^\s*(?:"
-    r"(?P<dotted>\d+(?:\.\d+)*)[.、)）]?\s*"     # 1.2 / 1.2.3 / 1)
+    r"(?P<dotted>\d+(?:\.\d+)*)[.、)）]?\s*"  # 1.2 / 1.2.3 / 1)
     r"|第\s*(?P<cn_num>[0-9一二三四五六七八九十百]+)\s*[章节篇部分]\s*"
     r"|(?P<paren>[（(]\s*\d+\s*[)）])\s*"
     r")"
 )
+
+
+#: `数字 + 单位` 前缀 —— 这些**不是章节号**（P1-2，2026-11-22）
+#:
+#: `_HEADING_NUMBER_RE` 的 `dotted` 分支只看"是不是数字开头"，于是
+#: `35kV/10kV 配电装置运行技术标准` 里的 `35` 被当成 1 级章节号 ⇒ 标题被降成 `##`，
+#: 而它所在的章节本就是 `##` —— 正是用户原话「不能大标题是 `##` 内容，小标题也是
+#: `##`，这样标题层级就没法区分了」（`使用时的想法.txt:7`）。
+#: 实测这一族在真库 34 篇里命中 3 处 **首标题**（`# 35kV…` → `##`）与 3 处降层。
+#:
+#: 判据（保守，宁可少认也不误认）：
+#: - 数字后面（允许空格）**紧跟**一个物理单位 / 中文量词 / 工程标识词；
+#: - 拉丁单字母单位（`m`/`V`/`A`/`W`/`t`）后面**不能再接字母或数字**
+#:   （`3 meters` 不算 —— 那里的 `3` 可能是真的章节号）；
+#: - 多字符单位排在单字符之前（`kV` 先于 `V`、`mm` 先于 `m`），否则会被截断匹配。
+_UNIT_ALTERNATIVES = (
+    r"千伏|千瓦|兆瓦|毫米|厘米|千米|千克|欧姆|安培|摄氏度|"
+    r"kVA|MVA|kHz|kV|KV|kv|MV|MW|kW|Hz|mm|cm|km|kg|mA|"
+    r"Ω|%|℃|°C|"
+    r"[伏瓦米吨欧度]|"
+    r"[年月日号台个次条项种类页节]|"
+    r"(?:[mVAWt])(?![A-Za-z0-9])"
+)
+_NUMBER_UNIT_PREFIX_RE = re.compile(r"^\s*\d+(?:\.\d+)?\s*(?:" + _UNIT_ALTERNATIVES + r")")
 
 
 def infer_heading_level(title: str) -> Optional[int]:
@@ -278,7 +442,18 @@ def infer_heading_level(title: str) -> Optional[int]:
     没有编号的一律 `None`（调用方保持原样）。
 
     这与本模块其它规则的取舍一致：**宁可漏改，不可改错**。
+    **没有唯一正确答案时的默认选择是不动。**
+
+    ## `数字 + 单位` 前缀不是章节号（P1-2，2026-11-22）
+
+    `35kV` / `110kV` / `500kV` / `2026 年` / `3 号机组` / `100mm` 这类"工程标识"
+    与 `1.2` 这种章节号在字面上分不开（都以数字开头），但语义完全不同：
+    把 `35` 当章节号会把 `# 35kV/10kV 配电装置运行技术标准` 降成 `##`，
+    与它所在的 `##` 章节撞层。所以命中 `_NUMBER_UNIT_PREFIX_RE` 一律 `None`
+    —— **不当作章节号、不动它**，而不是猜一个层级。
     """
+    if _NUMBER_UNIT_PREFIX_RE.match(title):
+        return None
     match = _HEADING_NUMBER_RE.match(title)
     if not match:
         return None
@@ -302,6 +477,28 @@ def normalize_heading_levels(text: str) -> Tuple[str, int]:
     这样标题层级就没法区分了"。所以本函数只把 `#` 的**数量**按编号对齐，
     标题文字与顺序一个字符都不动。
 
+    ## 两条"不动"的护栏（P1-2，2026-11-22）
+
+    光把 `数字+单位` 排除掉**不够**：`### 1. 热量平衡方程` 这种"挂在 `## 一、…`
+    下的编号子标题"，按点数会被算成 2 级 ⇒ 从 `###` **降**成 `##`，
+    于是父章节与子条目又变成同一层 —— 与用户抱怨的形态一模一样
+    （真库实测：`b7c3c11f…` 那一篇里有 13 处）。所以再加两条：
+
+    1. **降层一律不做**：`target < 当前层级` ⇒ 保持原样。
+       理由是本函数自己的取舍口径 —— "没有唯一正确答案时的默认选择是不动"。
+       降层只会让标题**更容易撞层**（父 `##` + 子 `##`），而"层级可区分"正是
+       用户要的东西；升层则相反，只会让层级更清楚。宁可漏改，不可改错。
+    2. **首个标题在 1 级时不动**：文档第一行标题若已是 `#`，通常是文档标题本身
+       （本模块约定 1 级留给文档标题），按编号去改它会把"最大的标题"推成 `##`
+       —— 那正是用户抱怨的那个形态的**成因**（`# 35kV/10kV …` 首标题被推成 `##`）。
+       注意护栏只保护"首标题且是 1 级"这一种情形：首标题若本来就不是 1 级，
+       推不推翻 1 级都不影响"最大标题仍是 1 级"这件事，照常按编号对齐。
+       ⚠️ 已知取舍（`待证`）：若某篇的首标题是 `# 1 范围` 这种"其实就是第一章"的写法，
+       护栏 2 会把它留在 1 级，而 `## 1.1 …` 仍会升到 3 级 ⇒ 出现 h1→h3 的跳级。
+       真库 34 篇采样里该形态 0 例（首标题要么无编号、要么是工程标识）；
+       单看一行标题**无法**判定"这是文档标题还是第一章"，所以默认不动。第一次真出现
+       时再按 `docs/decisions.md` 记一条 F 编号决定要不要特例。
+
     ## 为什么不动代码块里的 `#`
 
     `# 注释` 在 shell/Python 片段里是注释，不是标题。逐行状态机跟踪
@@ -310,6 +507,7 @@ def normalize_heading_levels(text: str) -> Tuple[str, int]:
     lines = text.split("\n")
     in_fence = False
     changed = 0
+    seen_first_heading = False
 
     for i, line in enumerate(lines):
         stripped = line.strip()
@@ -326,13 +524,24 @@ def normalize_heading_levels(text: str) -> Tuple[str, int]:
         # 只处理"像标题"的行：标题文字不能为空、不能是纯符号
         if not title.strip():
             continue
+
+        is_first_heading = not seen_first_heading
+        seen_first_heading = True
+        if is_first_heading and len(hashes) == 1:
+            # 护栏 2：文档标题（首标题且 1 级）不重排层级
+            continue
+
         target = infer_heading_level(title)
         if target is None or target == len(hashes):
+            continue
+        if target < len(hashes):
+            # 护栏 1：只升不降 —— 降层会制造"大标题小标题同层"
             continue
         lines[i] = "#" * target + gap + title
         changed += 1
 
     return "\n".join(lines), changed
+
 
 # 全角标点 → 半角标点映射（暂不启用：可能破坏 Markdown 中的数学公式）
 # 保留定义以便后续需要时启用
@@ -350,7 +559,9 @@ def normalize_heading_levels(text: str) -> Tuple[str, int]:
 
 # OCR 常见错字修正表（高频且置信度极高的修正）
 _OCR_CORRECTIONS = {
-    "l0": "10", "O0": "00", "rn": "m",  # 常见 OCR 混淆
+    "l0": "10",
+    "O0": "00",
+    "rn": "m",  # 常见 OCR 混淆
 }
 
 
@@ -360,9 +571,10 @@ def clean_rules(text: str, settings_override=None) -> Tuple[str, Dict[str, int]]
 
     清洗规则（仅做减法，不改变原意）：
     1. 去除多余空行（连续 2+ 空行压缩为 1 个空行）
-    2. 去除页眉页脚模式（页码、重复页眉等）
-    3. 去除水印文字（可配置的水印关键词列表）
-    4. 去除行首行尾多余空白
+    2. 去除页眉页脚模式（页码、重复页眉等；围栏/数学块内不做）
+    3. 去除水印文字（可配置的水印关键词列表；围栏/数学块内不做）
+    4. 去除**行尾**空白（保留行首缩进；围栏/数学块内不做 —— P1-5 修了判据，
+       此前"只有行尾空白"的行被恒真条件放行，`whitespace_trimmed` 恒 0）
 
     Args:
         text: 原始 Markdown 文本
@@ -395,8 +607,14 @@ def clean_rules(text: str, settings_override=None) -> Tuple[str, Dict[str, int]]
     for line in lines:
         stripped = line.strip()
 
-        # 代码块 fence 切换（```）
-        if stripped.startswith("```"):
+        # 代码块 fence 切换（``` 与 ~~~）
+        #
+        # ⚠️ `~~~` 是 CommonMark 的另一种围栏写法。原来这里只认 ```，于是
+        # `~~~` 块里的纯数字行会被页码规则当页码删掉 —— 与下面第 5 步、
+        # 第 7 步（都认 `~~~`）不一致，也违反 `docs/decisions.md#F-30`
+        # "结构化内容不许被内容清洗规则碰"。真样本里 `~~~` 出现 0 次，
+        # 所以这条修正对存量产物零影响（C1 顺带补的一致性，2026-11-22）。
+        if stripped.startswith("```") or stripped.startswith("~~~"):
             in_code_block = not in_code_block
             result_lines.append(line)
             continue
@@ -449,23 +667,49 @@ def clean_rules(text: str, settings_override=None) -> Tuple[str, Dict[str, int]]
     # for fullwidth, halfwidth in _FULLWIDTH_TO_HALFWIDTH.items():
     #     result = result.replace(fullwidth, halfwidth)
 
-    # 5. 去除行首行尾多余空白（保留缩进，仅去除纯空白行）
+    # 5. 去除行尾空白（保留行首缩进）
+    #
+    # ⚠️ 判据修正（P1-5，2026-11-22）：旧条件是
+    #     `stripped == line.rstrip() and line == line.lstrip()`
+    # 对"**只有**行尾空白"的行恒真（左边成立、右边也成立，因为行首本来就没空白），
+    # 于是走"无多余空白"分支原样放行 ⇒ `whitespace_trimmed` **恒 0**，
+    # 真库 265 行行尾空格从来没被这条规则清过（全靠空格规则把 `"  "` 压成 `" "`）。
+    # 现在只判"行尾是否干净"，行首缩进仍由下面的 `rstrip()` 天然保留。
+    #
+    # ⚠️ 围栏代码块 / `$$` 数学块内的行**原样保留**（与上面第 1 步、下面第 7 步
+    # 同一套块判据）：块内空格是内容，且 `decisions.md#F-30` 的教训是
+    # "结构化内容不该被内容清洗规则碰"。改前因为上面那个恒真条件，
+    # 块内只有"行首行尾都有空白"的行才会被顺手 trim —— 修掉恒真条件后
+    # 若不补这条块判据，就会开始改代码块（H4 违规）。
     lines = result.split("\n")
     trimmed_lines = []
+    in_code = False
+    in_math = False
     for line in lines:
         stripped = line.strip()
-        if not stripped:
-            # 空行保留
-            trimmed_lines.append("")
-        elif stripped == line.rstrip() and line == line.lstrip():
-            # 行首行尾无多余空白
+        # 围栏切换（``` / ~~~）
+        if stripped.startswith("```") or stripped.startswith("~~~"):
+            in_code = not in_code
             trimmed_lines.append(line)
-        else:
-            # 保留缩进（行首空格/tab），仅去除行尾空白
-            trimmed = line.rstrip()
-            if trimmed != line:
-                stats["whitespace_trimmed"] += 1
-            trimmed_lines.append(trimmed)
+            continue
+        # 数学块切换（$$ 独占行；单行 $$...$$ 不切换状态）
+        if stripped.startswith("$$"):
+            if not (stripped.endswith("$$") and len(stripped) > 2):
+                in_math = not in_math
+            trimmed_lines.append(line)
+            continue
+        if in_code or in_math:
+            trimmed_lines.append(line)
+            continue
+        if not stripped:
+            # 纯空白行保留为空行（既有语义）
+            trimmed_lines.append("")
+            continue
+        # 保留缩进（行首空格/tab），仅去除行尾空白
+        trimmed = line.rstrip()
+        if trimmed != line:
+            stats["whitespace_trimmed"] += 1
+        trimmed_lines.append(trimmed)
     result = "\n".join(trimmed_lines)
 
     # 6. 去除文件末尾多余空行
@@ -594,8 +838,7 @@ def apply_line_range_marks(
         lines.insert(end + 1, "<!-- /duplicate -->")
         lines.insert(
             start,
-            f"<!-- duplicate: block_{d.get('block_index')} "
-            f"similarity={float(d.get('similarity') or 0):.2f} -->",
+            f"<!-- duplicate: block_{d.get('block_index')} similarity={float(d.get('similarity') or 0):.2f} -->",
         )
         marked += 1
 
@@ -704,9 +947,7 @@ def generate_clean_copy(
     if granularity == "paragraph":
         chunks = segment_paragraphs(cleaned_text)
     else:
-        chunks = to_retrieval_chunks(
-            segment_with_offsets(cleaned_text, settings.chunk_size)
-        )
+        chunks = to_retrieval_chunks(segment_with_offsets(cleaned_text, settings.chunk_size))
     # 调用方传了就用它的（与 metadata.total_chunks 同源，保证两字段一致）；
     # 没传才用本地重新分块的结果。
     if total_blocks is None:
@@ -751,8 +992,7 @@ def generate_clean_copy(
             # metadata duplicates_detail 的 block_index 一致），
             # 旧实现误用 duplicate_of（保留块 index）导致恢复/删除无法匹配（见 docs/decisions.md#F-11）
             result_lines.append(
-                f"<!-- duplicate: block_{dup_info['block_index']} "
-                f"similarity={dup_info['similarity']:.2f} -->"
+                f"<!-- duplicate: block_{dup_info['block_index']} similarity={dup_info['similarity']:.2f} -->"
             )
             in_duplicate = True
 
@@ -816,6 +1056,7 @@ def delete_block(clean_text: str, block_index: int) -> str:
 # ============================================================
 # 无模型兜底去重（嵌入模型不可用时的降级方案）
 # ============================================================
+
 
 def _normalize_for_dedup(text: str) -> str:
     """归一化文本用于去重比较：压缩连续空白并去除首尾空白、忽略大小写"""
@@ -951,15 +1192,17 @@ def segment_paragraphs(text: str) -> List[Dict]:
         content = text[char_start:char_end]
         if not content.strip():
             continue
-        out.append({
-            "index": len(out),
-            "content": content,
-            "char_start": char_start,
-            "char_end": char_end,
-            "start_line": start_line,
-            "end_line": end_line,
-            "char_count": len(content),
-        })
+        out.append(
+            {
+                "index": len(out),
+                "content": content,
+                "char_start": char_start,
+                "char_end": char_end,
+                "start_line": start_line,
+                "end_line": end_line,
+                "char_count": len(content),
+            }
+        )
 
     # 自证不变量（与 `index_note_chunks` 同一条判据）：切片必须逐字等于 content。
     # 违反时**返回空列表**而不是返回错位的块 —— 错位的块会让下游把
@@ -967,9 +1210,10 @@ def segment_paragraphs(text: str) -> List[Dict]:
     for p in out:
         if text[p["char_start"] : p["char_end"]] != p["content"]:
             logger.error(
-                "段落切分不变量被破坏（返回空列表，不做段落级去重）: "
-                "index=%s chars=%s-%s",
-                p["index"], p["char_start"], p["char_end"],
+                "段落切分不变量被破坏（返回空列表，不做段落级去重）: index=%s chars=%s-%s",
+                p["index"],
+                p["char_start"],
+                p["char_end"],
             )
             return []
 
@@ -1043,12 +1287,14 @@ def find_duplicate_paragraphs(
         end = int(para.get("end_line") or 0)
         if any(start <= c_end and c_start <= end for c_start, c_end in covered):
             continue
-        out.append({
-            **d,
-            "start_line": start,
-            "end_line": end,
-            "granularity": "paragraph",
-        })
+        out.append(
+            {
+                **d,
+                "start_line": start,
+                "end_line": end,
+                "granularity": "paragraph",
+            }
+        )
     return out
 
 
@@ -1099,7 +1345,8 @@ def find_duplicates_by_embedding(
         if chunks and embeddings and len(chunks) != len(embeddings):
             logger.warning(
                 "去重跳过：chunks(%d) 与 embeddings(%d) 数量不一致",
-                len(chunks), len(embeddings),
+                len(chunks),
+                len(embeddings),
             )
         return []
 
@@ -1130,11 +1377,13 @@ def find_duplicates_by_embedding(
 
             similarity = EmbeddingService.compute_similarity(embeddings[i], embeddings[j])
             if similarity >= threshold:
-                duplicates.append({
-                    "block_index": chunks[j]["index"],
-                    "duplicate_of": chunks[i]["index"],
-                    "similarity": similarity,
-                })
+                duplicates.append(
+                    {
+                        "block_index": chunks[j]["index"],
+                        "duplicate_of": chunks[i]["index"],
+                        "similarity": similarity,
+                    }
+                )
                 already_duplicate.add(chunks[j]["index"])
 
     duplicates.sort(key=lambda x: x["similarity"], reverse=True)
@@ -1194,11 +1443,13 @@ def find_duplicates_lightweight(
             similarity = _text_similarity(normalized[i], normalized[j], threshold)
             if similarity >= threshold:
                 # j 是 i 的重复块
-                duplicates.append({
-                    "block_index": chunks[j]["index"],
-                    "duplicate_of": chunks[i]["index"],
-                    "similarity": similarity,
-                })
+                duplicates.append(
+                    {
+                        "block_index": chunks[j]["index"],
+                        "duplicate_of": chunks[i]["index"],
+                        "similarity": similarity,
+                    }
+                )
                 already_duplicate.add(j)
 
     # 按相似度降序排列

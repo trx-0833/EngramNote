@@ -730,6 +730,18 @@ async def prepare_upload(
     if filename != file.filename:
         raise AppError(UPLOAD_FILE_NAME_INVALID, "文件名不合法", 400)
 
+    # C9（2026-11 审计 03-V10）：prepare 也检查文件名长度——commit 阶段有 255
+    # 上限，prepare 没有，300+ 字符的文件名会在 open 时抛 Errno 22 变 500。
+    if len(filename) > 255:
+        raise AppError(UPLOAD_FILE_NAME_TOO_LONG, "文件名过长（最多 255 字符）", 400)
+
+    # 拒绝 ADS/保留名形态（Windows 特有）：`foo:bar.pdf` 会把 ADS 落在裸文件上
+    #  → commit 阶段 iterdir 只见 `foo`（无扩展名）→ 400 拒绝（自伤型，无越权
+    #  后果）；但 prepare 阶段就拒更干净。保留名 `NUL.pdf` / `CON.pdf` 在 Win11
+    #  可正常创建，不构成现实攻击向量——不做额外检查。
+    if any(c in filename for c in ":<>|?*"):
+        raise AppError(UPLOAD_FILE_NAME_INVALID, "文件名不合法", 400)
+
     ext = os.path.splitext(filename)[1].lower()
     if ext not in ALLOWED_EXTS:
         raise AppError(

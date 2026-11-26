@@ -46,8 +46,14 @@ class TestRuleMatching:
             assert rl._match_rule("POST", path) is not None, f"{path} 没有被任何规则覆盖"
 
     def test_static_paths_still_match(self):
-        for path in ("/api/auth/login", "/api/auth/register", "/api/understanding/ask",
-                     "/api/graph/suggest", "/api/upload", "/api/upload/commit"):
+        for path in (
+            "/api/auth/login",
+            "/api/auth/register",
+            "/api/understanding/ask",
+            "/api/graph/suggest",
+            "/api/upload",
+            "/api/upload/commit",
+        ):
             assert rl._match_rule("POST", path) is not None, f"{path} 没有被覆盖"
 
     def test_get_is_not_limited(self):
@@ -121,7 +127,6 @@ class TestRuleCoverageAgainstRealRoutes:
             "/api/assessment/compare",
             "/api/assessment/generate-quiz",
             "/api/graph/suggest",
-            "/api/graph/suggest-semantic",
             "/api/knowledge/links/{link_id}/extract-combined",
             "/api/knowledge/cards/{card_id}/generate-extension",
             "/api/knowledge/cards/{card_id}/generate-questions",
@@ -218,7 +223,8 @@ class TestMiddlewareResponse:
         reset_windows()
         # 把登录上限压到 1，避免真的打 10 次
         monkeypatch.setattr(
-            rl, "_COMPILED_RULES",
+            rl,
+            "_COMPILED_RULES",
             ((re.compile(r"^/api/auth/login$"), 1, "login"),),
         )
         client = self._client()
@@ -238,3 +244,73 @@ class TestMiddlewareResponse:
         # 未匹配规则的路径不受限流影响（多次请求都应当到达路由层）
         for _ in range(5):
             assert client.post("/api/notes", json={}).status_code != 429
+
+
+class TestMiddlewareOrder:
+    """限流必须在 RequestContextMiddleware **内侧**（2026-11 审计 06-M2 的成因与行为断言）
+
+    历史事故：注册顺序让 RateLimit 处于 RequestContext 之外，`_client_key`
+    读不到 user_id → "按已认证用户计数"从未生效（恒按 IP 计数），429 的
+    request_id 也恒为 None。源代码注释曾自认"属行为变更，另立任务"，本批完成换序。
+    """
+
+    def test_rate_limit_sits_inside_request_context(self):
+        from app.main import app
+
+        chain = []
+        node = app.build_middleware_stack()
+        while node is not None:
+            chain.append(type(node).__name__)
+            node = getattr(node, "app", None)
+        assert "RateLimitMiddleware" in chain and "RequestContextMiddleware" in chain, f"中间件链上缺件: {chain}"
+        assert chain.index("RequestContextMiddleware") < chain.index("RateLimitMiddleware"), (
+            "RateLimitMiddleware 跑在 RequestContextMiddleware 外侧 —— 按用户计数与 "
+            f"429 的 request_id 会再次失效。当前（外→内）: {chain}"
+        )
+
+    def test_same_ip_users_do_not_share_one_bucket(self, test_db, monkeypatch):
+        """行为判据：同一 IP 两个用户互不拖累（换序前 user B 会被 A 的桶误伤）"""
+        import uuid
+
+        from fastapi.testclient import TestClient
+
+        from app.main import app
+
+        reset_windows()
+        # 只留一条小上限规则，隔离其它规则的干扰
+        monkeypatch.setattr(
+            rl,
+            "_COMPILED_RULES",
+            ((re.compile(r"^/api/graph/suggest$"), 2, "llm"),),
+        )
+        client = TestClient(app, client=("198.51.100.78", 9300))  # 两个用户同一 IP
+
+        def _auth(tag: str) -> dict:
+            suffix = uuid.uuid4().hex[:8]
+            resp = client.post(
+                "/api/auth/register",
+                json={
+                    "email": f"uidbucket+{tag}+{suffix}@example.com",
+                    "username": f"uidbucket{tag}{suffix}",
+                    "password": "UidBucket123!",
+                },
+            )
+            assert resp.status_code in (200, 201), resp.text
+            return {"Authorization": f"Bearer {resp.json()['access_token']}"}
+
+        headers_a = _auth("a")
+        headers_b = _auth("b")
+
+        # user A 打满自己的 2/min 桶，第 3 次 429（且 request_id 非 null）
+        assert client.post("/api/graph/suggest", headers=headers_a, json={}).status_code != 429
+        assert client.post("/api/graph/suggest", headers=headers_a, json={}).status_code != 429
+        limited = client.post("/api/graph/suggest", headers=headers_a, json={})
+        assert limited.status_code == 429, limited.text
+        assert limited.json().get("request_id"), "429 的 request_id 为空 —— RateLimit 又跑到 RequestContext 外侧了"
+
+        # 换序后的修复判据：同一 IP 的 user B 不受 A 的桶影响
+        resp_b = client.post("/api/graph/suggest", headers=headers_b, json={})
+        assert resp_b.status_code != 429, (
+            "同一 IP 下 user B 被 user A 的限流误伤 —— 限流仍按 IP 计数，"
+            "RequestContextMiddleware 又跑到 RateLimitMiddleware 外侧了"
+        )

@@ -34,6 +34,7 @@ CJK = re.compile(r"[\u4e00-\u9fff]")
 # 1. 英文路径真的产出英文
 # ---------------------------------------------------------------------------
 
+
 def _message_functions() -> List[tuple[str, list]]:
     """(名字, 参数) —— 每个消息函数一份固定的调用参数
 
@@ -79,9 +80,7 @@ def test_chinese_is_still_the_default(name, args):
     assert default == explicit
 
 
-@pytest.mark.parametrize(
-    "name", ["understanding_session", "question_session", "combined_analysis_session"]
-)
+@pytest.mark.parametrize("name", ["understanding_session", "question_session", "combined_analysis_session"])
 def test_english_session_system_prompt_has_no_cjk(name):
     """会话类的三个系统提示词同样要能取到英文"""
     en = prompts.system_prompt_for(name, locale="en")
@@ -101,7 +100,12 @@ REQUIRED_KEYS = {
     "extract_knowledge_points": ["card_type", "title", "content", "source_text"],
     "understanding_session": ["chapters", "chapter_title", "summary", "points"],
     "generate_questions": [
-        "question_type", "difficulty", "question", "answer", "options", "explanation",
+        "question_type",
+        "difficulty",
+        "question",
+        "answer",
+        "options",
+        "explanation",
     ],
     "generate_questions_batch": ["questions", "card_index"],
     "question_session": ["questions", "card_index"],
@@ -114,11 +118,22 @@ REQUIRED_KEYS = {
 
 #: 必须原样保留的**枚举值**（代码里的标识符，绝不能译）
 REQUIRED_ENUMS = [
-    "concept", "formula", "qa", "definition",
-    "choice", "fill_blank", "short_answer",
-    "easy", "medium", "hard",
-    "prerequisite", "subsequent", "contrast",
-    "correct", "partial", "incorrect",
+    "concept",
+    "formula",
+    "qa",
+    "definition",
+    "choice",
+    "fill_blank",
+    "short_answer",
+    "easy",
+    "medium",
+    "hard",
+    "prerequisite",
+    "subsequent",
+    "contrast",
+    "correct",
+    "partial",
+    "incorrect",
 ]
 
 
@@ -142,6 +157,12 @@ def test_prompt_versions_cover_every_prompt():
     """`PROMPT_VERSIONS` 与提示词集合必须一一对应（新增时两处都要登记）"""
     expected = set(prompts._ZH_SYSTEM_PROMPTS) | set(prompts._EN_PROMPTS)
     expected -= {"extract_knowledge_points"}  # 这个走非会话路径，但仍有版本号
+    # ⚠️ D4（2026-11-22）：联合分析已从 `PROMPT_VERSIONS` 摘除（它从未执行过、
+    # 前端零入口），但它的**中英文文本仍留在** `_ZH_SYSTEM_PROMPTS` / `_EN_PROMPTS` 里
+    # —— 内部工具仍可经 `system_prompt_for("combined_analysis_session")` 取到。
+    # 所以这里也要把它排除，否则"未登记内部工具"会被判成"漏登记"。
+    # 它的文本护栏在 `test_prompt_golden.py::GOLDEN_INTERNAL`（与版本号解绑）。
+    expected -= {"combined_analysis_session"}
     missing = expected - set(prompts.PROMPT_VERSIONS)
     assert not missing, f"这些提示词没登记版本号：{sorted(missing)}"
 
@@ -169,15 +190,22 @@ def test_english_prompt_keeps_enum_values(name):
 
 
 def test_english_prompts_use_english_example_values():
-    """示例值该译的译了（`"章节标题"` → `"chapter title"`），但键名不译"""
+    """示例值该译的译了（`"章节标题"` → `"chapter title"`），但键名不译
+
+    ⚠️ B4（2026-11-22）：`understanding_session` 的 JSON 样例换成了**占位符**
+    （`<chapter title>`），因为"样例是最强指令"——写死一个真实值会教出那个值的形状
+    （旧样例的 5 字占位符 `"知识点内容"` 就教出了 5 字卡片）。键名仍然不译，
+    示例值的英文性仍然由本用例守（`<chapter title>` 里不许出现中文）。
+    """
     understanding = prompts._EN_PROMPTS["understanding_session"]
-    assert '"chapter_title": "chapter title"' in understanding
+    assert '"chapter_title": "<chapter title>"' in understanding
     assert "章节标题" not in understanding
 
 
 # ---------------------------------------------------------------------------
 # 3. locale 的来源链：显式参数 > llm_context > 默认中文
 # ---------------------------------------------------------------------------
+
 
 def test_explicit_locale_beats_context():
     """显式传的 locale 优先于上下文"""

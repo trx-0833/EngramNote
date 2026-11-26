@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import List, Optional
 
 from fastapi import APIRouter, Depends, Query, Request
-from fastapi.responses import RedirectResponse, StreamingResponse
+from fastapi.responses import JSONResponse, RedirectResponse, StreamingResponse
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -716,6 +716,17 @@ async def stream_video(
             start = int(range_match.group(1))
             end = int(range_match.group(2)) if range_match.group(2) else file_size - 1
             end = min(end, file_size - 1)
+            # C9（2026-11 审计 03-V11）：`bytes=99999-1` 会算出负 content_length，
+            # `start >= file_size` 会发非法 Content-Length 头 —— 两种情况都是
+            # 不满足的范围，返回 416 而不是 206 + 负数。
+            if start < 0 or start >= file_size or start > end:
+                from fastapi import status as _status
+
+                return JSONResponse(
+                    status_code=_status.HTTP_416_REQUESTED_RANGE_NOT_SATISFIABLE,
+                    headers={"Content-Range": f"bytes */{file_size}"},
+                    content={"detail": "请求范围不满足"},
+                )
             content_length = end - start + 1
 
             def iter_file():

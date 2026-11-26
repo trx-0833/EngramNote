@@ -14,8 +14,15 @@
  * 1. **不受每日额度约束**（后端 `skip_daily_limit=True`），所以本页既不显示
  *    额度、也没有"额度用尽"的分支；
  * 2. **走独立提交入口** `submitQuickReviewAnswer`，它带 `noteId`。
+ *
+ * ## 取数（迁移 5.2 / C7，2026-11-20）
+ *
+ * 改动前是 `loadQuizzes()` + `useState(loading/error)` + `useEffect`。
+ * 现在是一条按 `noteId` 分键的 query；`replaceAll` / `clear` 是会话状态的
+ * 入口，由 effect 在数据到位后灌进去（与 `Review.tsx` 同一条迁移路线）。
  */
-import { useCallback, useEffect, useState } from 'react';
+import { useEffect, useCallback } from 'react';
+import { useQuery } from '@tanstack/react-query';
 import { useParams, useNavigate } from 'react-router-dom';
 import { getQuickReview, submitQuickReviewAnswer, type QuickQuiz } from '../api/client';
 import LoadingSpinner from '../components/LoadingSpinner';
@@ -33,12 +40,18 @@ import { useReviewKeyboard } from '../components/quiz/useReviewKeyboard';
 import { useQuizSession } from '../hooks/useQuizSession';
 import { useTranslation } from '../i18n';
 
+/**
+ * 快速复习查询的 key 前缀（迁移 5.2 / C7）
+ *
+ * 完整 key 是 `['quickReview', noteId]` —— 不同笔记是不同会话
+ * （`useQuizSession` 的 scope 同理带 `noteId`），也必须是不同的缓存条目。
+ */
+export const QUICK_REVIEW_QUERY_KEY = ['quickReview'] as const;
+
 export default function QuickReview() {
   const { t } = useTranslation();
   const { noteId } = useParams<{ noteId: string }>();
   const navigate = useNavigate();
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
 
   /** 提交作答：本页走带 `noteId` 的独立入口（不受每日额度约束） */
   const submit = useCallback(
@@ -77,25 +90,45 @@ export default function QuickReview() {
     setSemanticGrading,
   } = session;
 
-  const loadQuizzes = useCallback(async () => {
-    if (!noteId) return;
-    setLoading(true);
-    setError('');
-    try {
-      const data = await getQuickReview(noteId);
-      if (data.items.length === 0) clear();
-      else replaceAll(data.items);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : t('quickReview.loadFailed'));
-    } finally {
-      setLoading(false);
-    }
-  }, [noteId, t, clear, replaceAll]);
+  /**
+   * 按 `noteId` 取题（迁移 5.2 / C7，2026-11-20）
+   *
+   * `enabled: !!noteId` 对应改动前 `loadQuizzes` 里的 `if (!noteId) return;`
+   * —— 路由没给参数时停留在加载态，同一行为。
+   */
+  const {
+    data,
+    dataUpdatedAt,
+    isLoading: loading,
+    error: queryError,
+    refetch,
+  } = useQuery({
+    queryKey: [...QUICK_REVIEW_QUERY_KEY, noteId],
+    enabled: !!noteId,
+    queryFn: () => getQuickReview(noteId!),
+  });
 
+  const error = queryError
+    ? queryError instanceof Error
+      ? queryError.message
+      : t('quickReview.loadFailed')
+    : '';
+
+  /**
+   * 数据 → 会话的桥（迁移 5.2 / C7）：判据与改动前的 `loadQuizzes` 逐字相同。
+   * 「再来一次」点的是 `refetch`，重拉成功后新数据经这里灌回会话。
+   *
+   * ⚠️ 依赖里带 `dataUpdatedAt` 而不只是 `data`：TanStack 的结构共享会让
+   * "内容没变的重取"返回**同一个对象**（引用不变），只依赖 `data` 的话
+   * 「再来一次」在题目列表没变化时**不会**重灌会话 —— 用户停在完成页。
+   * `dataUpdatedAt` 每次成功取数都更新，与改动前"每次 loadQuizzes 都
+   * replaceAll"逐字对应。
+   */
   useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    loadQuizzes();
-  }, [noteId, loadQuizzes]);
+    if (!data) return;
+    if (data.items.length === 0) clear();
+    else replaceAll(data.items);
+  }, [data, dataUpdatedAt, clear, replaceAll]);
 
   /** 题号条的数据：序号 + 是否已答 + 是否答对 */
   const navItems: QuizNavItem[] = quizzes.map((q, i) => ({
@@ -111,7 +144,7 @@ export default function QuickReview() {
   if (loading) return <LoadingSpinner text={t('quickReview.loading')} />;
 
   // --- 错误 ---
-  if (error && quizzes.length === 0) return <ErrorDisplay message={error} onRetry={loadQuizzes} />;
+  if (error && quizzes.length === 0) return <ErrorDisplay message={error} onRetry={refetch} />;
 
   // --- 无题目 ---
   if (!loading && quizzes.length === 0) {
@@ -146,8 +179,9 @@ export default function QuickReview() {
           <button className="btn btn-primary" onClick={() => navigate(`/notes/${noteId}`)}>
             {t('quickReview.backToNote')}
           </button>
-          {/* 重新从 API 获取题目，避免重复走 SM-2 调度 */}
-          <button className="btn btn-secondary" onClick={loadQuizzes}>
+          {/* 重新从 API 获取题目，避免重复走 SM-2 调度
+              （迁移 5.2 / C7：`loadQuizzes` 改为 `refetch`） */}
+          <button className="btn btn-secondary" onClick={() => void refetch()}>
             {t('quickReview.again')}
           </button>
         </div>

@@ -1,0 +1,17 @@
+{
+  "case_id": "und-autodev-sync",
+  "content": "{\n  \"chapters\": [\n    {\n      \"chapter_title\": \"4.1.1 机组同期装置\",\n      \"summary\": \"\",\n      \"points\": [\n        {\n          \"card_type\": \"concept\",\n          \"title\": \"同期装置合闸脉冲功能\",\n          \"content\": \"同期装置具有同期检测和调节功能，当同期条件满足时发出合闸脉冲。\",\n          \"source_text\": \"同期装置具有同期检测和调节功能，当同期条件满足时发合闸脉冲\"\n        },\n        {\n          \"card_type\": \"concept\",\n          \"title\": \"电压差超定值的励磁调节\",\n          \"content\": \"当电压差超出定值范围时，同期装置输出调节脉冲到励磁装置调节机端电压。\",\n          \"source_text\": \"当电压差超出定值范围时输出调节脉冲到励磁装置调节机端电压\"\n        },\n        {\n          \"card_type\": \"concept\",\n          \"title\": \"SA3无压切除同期方式把手\",\n          \"content\": \"SA3位于LCUC柜，为“无压/切除/同期”无压方式把手，用于选择断路器合闸方式。\",\n          \"source_text\": \"SA3 LCUC柜 “无压/切除/同期”无压方式 选择断路器合闸方式\"\n        },\n        {\n          \"card_type\": \"concept\",\n          \"title\": \"SA4增速切除减速把手\",\n          \"content\": \"SA4位于LCUC柜，为“增速/切除/减速”频率/有功把手；在手动准同期方式下，可通过该把手增减机组转速。\",\n          \"source_text\": \"SA4 LCUC柜 “增速/切除/减速”频率/有功 当在手动准同期方式,可以通过该把手增减机组转速。\"\n        },\n        {\n          \"card_type\": \"concept\",\n          \"title\": \"机组同期系统组成\",\n          \"content\": \"机组同期由一台南自SDQ801自动准同期装置、两个同期检查继电器TJJ1-2、一个上海浦江MZ1整步表以及机组LCU C柜上的相关操作把手组成，用于实现机组自动准同期和手动准同期。\",\n          \"source_text\": \"机组同期通过一台自动准同期装置（南自 SDQ801）、两个同期检查继电器（TJJ1-2)、一个整步表(上海浦江 MZ1)和机组 LCU C 柜上的相关操作把手组成，以实现机组的自动准同期和手动准同期。\"\n        },\n        {\n          \"card_type\": \"concept\",\n          \"title\": \"SA7切除选择同期点把手\",\n          \"content\": \"SA7位于LCUC柜，为“切除/选择”机组出口断路器把手，用作同期点选择把手。\",\n          \"source_text\": \"SA7 LCUC柜 “切除/选择”机组出口断路器 同期点选择把手\"\n        },\n        {\n          \"card_type\": \"concept\",\n          \"title\": \"自动准同期的实现与退出\",\n          \"content\": \"自动准同期通过同期装置实现；同期条件不满足时由同期装置发出电压、转速调整令，满足时自动发出合闸令，合闸成功后自动退出同期装置。\",\n          \"source_text\": \"自动准同期通过同期装置实现，同期条件不满足要求时，由同期装置发出电压、转速调整令，当同期条件满足要求时，自动发出合闸令，合闸成功后自动退出同期装置。\"\n        },\n        {\n          \"card_type\": \"concept\",\n          \"title\": \"SDQ801控制器单双配置及示例水电站配置\",\n          \"content\": \"SDQ801可通过配置控制器模件SIG配置为单控制器或双控制器方式；示例水电站采用单控制器方式。\",\n          \"source_text\": \"可以通过配置控制器模件（SIG）配置为单/双控制器方式，示例水电站为单控制器方式。\"\n        }\n      ]\n    }\n  ]\n}",
+  "extra": {
+    "note": "从真库 knowledge_cards 行还原（行本身由 v1 提示词的真实调用产出）",
+    "point_count": 8
+  },
+  "finish_reason": "",
+  "latency_ms": null,
+  "messages_digest": "",
+  "model": "(见 llm_calls；卡片行本身就是真模型产物)",
+  "provenance": "db:knowledge_cards",
+  "provider": "deepseek",
+  "recorded_at": "2026-10-19 14:28:22",
+  "scene": "understanding_session",
+  "usage": {}
+}

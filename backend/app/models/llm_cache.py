@@ -61,6 +61,7 @@ class LLMCache(BaseModel):
             "哪些缓存真的在省钱、哪些只是占地方"
         expires_at: 过期时刻；NULL 表示不过期
     """
+
     __tablename__ = "llm_cache"
 
     key: Mapped[str] = mapped_column(String(64), primary_key=True)
@@ -75,8 +76,26 @@ class LLMCache(BaseModel):
     total_tokens: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
 
     hit_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+
+    #: 写入这条缓存的**场景**（2026-11 AI 审计 A4 / P1-8）
+    #:
+    #: 为什么缓存表自己要记 scene：**改造前**命中路径一律把记账行写成
+    #: `scene="cache_hit"`，于是真库 1138 行喝不上任何场景 —— 事后想问
+    #: "这条缓存是谁的"无解。（A4 已改掉那个写法：命中行保留原 scene，
+    #: 命中与否用 `llm_calls.cached` 表达。本列仍然有用：漏传 scene 的
+    #: 调用可以从缓存行反查出它属于哪个场景。）
+    #: NULL = 本列引入之前的缓存行（无法追溯）。
+    scene: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+
+    #: 写入这条缓存时用的**提示词版本**（2026-11 AI 审计 A4）
+    #:
+    #: 注意：缓存 key 里**没有**版本号（只有 messages 的 sha256）。所以
+    #: "只改版本号不改文本"会命中同一条缓存 —— 这本身是对的（输入没变），
+    #: 但也意味着不记版本就看不出这次命中来自哪一版。做对照实验时这会静默失真。
+    prompt_version: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
     last_hit_at: Mapped[Optional[datetime]] = mapped_column(
-        TZDateTime(timezone=True), nullable=True,
+        TZDateTime(timezone=True),
+        nullable=True,
     )
     #: 过期时刻。
     #:
@@ -84,7 +103,8 @@ class LLMCache(BaseModel):
     #: 在同一个模型名后面悄悄换权重**。那时缓存会继续返回旧模型的话，
     #: 而任何日志都看不出异常。TTL 是这个问题唯一的兜底。
     expires_at: Mapped[Optional[datetime]] = mapped_column(
-        TZDateTime(timezone=True), nullable=True,
+        TZDateTime(timezone=True),
+        nullable=True,
     )
 
     __table_args__ = (

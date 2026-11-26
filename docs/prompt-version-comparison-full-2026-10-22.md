@@ -67,13 +67,13 @@
 | 第二章第三节笔记 | 131 | `choice` 30 / easy 22·med 8 | `fb` 27·`ch` 2·`sa` 1 / easy 17·med 12·**hard 1** | `ch` 21·`fb` 8·`sa` 1 / med 30 |
 | 发电厂电气…第二章-第三节 | 62 | `choice` 30 / easy 19·med 11 | `fb` 13·`ch` 12·`sa` 5 / med 30 | `ch` 17·`fb` 10·`sa` 3 / med 17·easy 11·**hard 2** |
 | 发电厂电气…第二章-第二节 | 75 | `choice` 30 / easy 30 | `ch` 11·`fb` 16·`sa` 3 / med 22·easy 8 | `ch` 16·`fb` 12·`sa` 2 / med 30 |
-| 拉哇变电站柴油发电机…学习笔记 | 172 | `choice` 30 / easy 30 | `choice` 30 / med 30 | `ch` 20·`fb` 8·`sa` 2 / med 30 |
-| 拉哇变电站直流系统运行技术标准 | 138 | `choice` 30 / easy 30 | `ch` 17·`fb` 9·`sa` 4 / med 19·easy 11 | `ch` 18·`fb` 9·`sa` 3 / easy 8·med 20·**hard 2** |
+| 示例变电站柴油发电机…学习笔记 | 172 | `choice` 30 / easy 30 | `choice` 30 / med 30 | `ch` 20·`fb` 8·`sa` 2 / med 30 |
+| 示例变电站直流系统运行技术标准 | 138 | `choice` 30 / easy 30 | `ch` 17·`fb` 9·`sa` 4 / med 19·easy 11 | `ch` 18·`fb` 9·`sa` 3 / easy 8·med 20·**hard 2** |
 | 发电厂电气…第一章-第一节 | 117 | `choice` 30 / easy 30 | `ch` 19·`fb` 9·`sa` 2 / easy 14·med 16 | `ch` 20·`sa` 4·`fb` 6 / easy 9·med 21 |
-| 拉哇变电站柴油发电机运行技术标准 | 191 | `choice` 30 / easy 27·med 3 | `ch` 26·`fb` 4 / med 12·easy 18 | `ch` 12·`fb` 15·`sa` 3 / med 30 |
-| 拉哇变电站继电保护运行技术标准 | 172 | `choice` 30 / easy 30 | `ch` 8·`sa` 6·`fb` 16 / med 30 | `ch` 12·`fb` 12·`sa` 6 / med 30 |
-| 拉哇变电站防误闭锁装置运行技术标准 | 179 | `choice` 30 / easy 30 | `ch` 12·`fb` 12·`sa` 6 / easy 14·med 16 | `fb` 18·`ch` 7·`sa` 5 / med 30 |
-| 拉哇变电站继电保护…学习笔记 | 234 | `choice` 30 / easy 30 | `ch` 13·`fb` 12·`sa` 5 / med 14·easy 16 | `ch` 16·`fb` 9·`sa` 5 / med 13·easy 16·**hard 1** |
+| 示例变电站柴油发电机运行技术标准 | 191 | `choice` 30 / easy 27·med 3 | `ch` 26·`fb` 4 / med 12·easy 18 | `ch` 12·`fb` 15·`sa` 3 / med 30 |
+| 示例变电站继电保护运行技术标准 | 172 | `choice` 30 / easy 30 | `ch` 8·`sa` 6·`fb` 16 / med 30 | `ch` 12·`fb` 12·`sa` 6 / med 30 |
+| 示例变电站防误闭锁装置运行技术标准 | 179 | `choice` 30 / easy 30 | `ch` 12·`fb` 12·`sa` 6 / easy 14·med 16 | `fb` 18·`ch` 7·`sa` 5 / med 30 |
+| 示例变电站继电保护…学习笔记 | 234 | `choice` 30 / easy 30 | `ch` 13·`fb` 12·`sa` 5 / med 14·easy 16 | `ch` 16·`fb` 9·`sa` 5 / med 13·easy 16·**hard 1** |
 
 （`ch` = `choice`，`fb` = `fill_blank`，`sa` = `short_answer`；`med` = `medium`）
 

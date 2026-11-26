@@ -10,6 +10,7 @@ from ..models.assessment import AssessmentResult, AssessmentMode
 from ..models.note import Note
 from ..services.llm_service import LLMService
 from ..services.note_service import get_clean_markdown_content, get_note_markdown_content
+from ..utils.insert_order import newest_first
 
 logger = logging.getLogger("engramnote.llm")
 
@@ -126,12 +127,18 @@ class AssessmentService:
         if personal_note_id:
             link_signature = self._compute_link_signature(material_note_ids)
             cached = await self._db.execute(
-                select(AssessmentResult).where(
+                select(AssessmentResult)
+                .where(
                     AssessmentResult.user_id == user_id,
                     AssessmentResult.mode == AssessmentMode.quiz.value,
                     AssessmentResult.link_signature == link_signature,
                     AssessmentResult.is_stale.is_(False),
-                ).order_by(AssessmentResult.created_at.desc())
+                )
+                # ⚠️ 下面的 "取最新" 依赖**整条**顺序：`cached_quizzes[0]` 被当作
+                # "最新那一次"，而同一刻度内生成的两条缓存 `created_at` 可以逐字节
+                # 相同（Windows 时钟粒度 ≈15.6ms）⇒ 必须按插入序 tiebreak，
+                # 否则复用到的可能是更旧的那一份问题（见 `utils.insert_order`）。
+                .order_by(*newest_first(AssessmentResult.created_at))
             )
             cached_quizzes = cached.scalars().all()
             if cached_quizzes:
@@ -307,7 +314,7 @@ class AssessmentService:
 
 ## 问题：{question_text}
 
-## 评分要点：{', '.join(key_points)}
+## 评分要点：{", ".join(key_points)}
 
 ## 学生回答：{user_answer}
 
@@ -335,11 +342,13 @@ class AssessmentService:
                     "missed_key_points": [],
                 }
 
-            judged_answers.append({
-                "question_index": q_idx,
-                "answer": user_answer,
-                "judgment": judgment,
-            })
+            judged_answers.append(
+                {
+                    "question_index": q_idx,
+                    "answer": user_answer,
+                    "judgment": judgment,
+                }
+            )
             total_score += judgment.get("question_score", 0)
 
         # 4. Update assessment
@@ -365,12 +374,15 @@ class AssessmentService:
         result = await self._db.execute(
             select(AssessmentResult)
             .where(AssessmentResult.user_id == user_id)
-            .order_by(AssessmentResult.created_at.desc())
+            # 历史列表序：同一刻度内的两条评估 `created_at` 可以逐字节相同，
+            # 按 rowid（插入序）tiebreak 才能稳定地"最新在前"
+            .order_by(*newest_first(AssessmentResult.created_at))
         )
         # Filter to assessments that reference this note
         all_assessments = result.scalars().all()
         return [
-            a for a in all_assessments
+            a
+            for a in all_assessments
             if note_id in (a.material_note_ids or []) or note_id in (a.personal_note_ids or [])
         ]
 

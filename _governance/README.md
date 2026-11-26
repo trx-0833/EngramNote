@@ -102,7 +102,7 @@ pre-commit     not installed
 ## 6. 如何确认本批真的无害
 
 ```powershell
-cd D:\engramnote
+cd <REPO>
 
 # 1) 只应看到新增的 untracked，没有 M（修改）
 git status --porcelain
@@ -124,7 +124,7 @@ cd frontend; npm run lint; cd ..
 ## 7. 撤销方式
 
 ```powershell
-cd D:\engramnote
+cd <REPO>
 Remove-Item _governance -Recurse -Force
 Remove-Item scripts -Recurse -Force
 Remove-Item lefthook.yml, .semgrep.yml, .gitleaks.toml, stryker.config.json -Force

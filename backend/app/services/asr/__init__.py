@@ -8,12 +8,13 @@ ASR 语音转写模块
     - 自动音视频分离（ffmpeg）
     - VAD 语音检测与长音频切分（silero-vad）
     - Qwen3-ASR-0.6B 本地模型转录（CPU 模式）
-    - 标点恢复与标题生成（通过 EngramNote 配置的 LLM API）
+    - 标点恢复与标题生成（**走 LLM 网关**：记账/配额/缓存/归因/版本报表，
+      见 `post_process.py`；中英两版提示词，按检测语言选）
     - 文件缓存避免重复处理
 
-使用示例:
+使用示例（⚠️ D5 起 `convert` 是 **async**）:
     >>> from app.services.asr import convert
-    >>> result = convert("lecture.mp4", language="Chinese")
+    >>> result = await convert("lecture.mp4", language="Chinese")
     >>> print(result.title)
     >>> print(result.markdown_content)
 """

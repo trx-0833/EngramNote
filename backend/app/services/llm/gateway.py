@@ -89,6 +89,7 @@ from .client import (
     get_llm_client,
 )
 from .json_parse import strip_json_fences
+from .prompts import prompt_version_for_scene
 from .rate_limit import KeyedRateLimiter, RateLimiter
 
 logger = logging.getLogger("engramnote.llm")
@@ -369,7 +370,7 @@ class LLMGateway:
                 max_tokens=max_tokens,
                 response_format=response_format,
             )
-            hit = await self._lookup_cache(cache_key_value)
+            hit = await self._lookup_cache(cache_key_value, scene)
             if hit is not None:
                 return hit
 
@@ -424,6 +425,7 @@ class LLMGateway:
                         model=self._model,
                         usage=usage,
                         latency_ms=elapsed_ms,
+                        prompt_version=self._prompt_version_for(scene),
                     )
                     result = {
                         "content": content,
@@ -434,7 +436,7 @@ class LLMGateway:
                     # 阶段 4.7：只有**成功**响应才写缓存 ——
                     # 把失败缓存下来会把一次偶发故障固化成"这个输入永远失败"。
                     if cache_key_value is not None:
-                        await self._store_cache(cache_key_value, result, usage)
+                        await self._store_cache(cache_key_value, result, usage, scene)
                     return result
                 except httpx.HTTPStatusError as e:
                     # 4xx 客户端错误（400/401/403/404）不重试，直接抛出；
@@ -517,6 +519,7 @@ class LLMGateway:
             latency_ms=(time.monotonic() - start_time) * 1000,
             success=False,
             error=str(last_error) if last_error else "未知错误",
+            prompt_version=self._prompt_version_for(scene),
         )
         raise Exception(
             f"LLM API 调用失败，重试 {self._max_retries} 次后仍出错 "
@@ -692,18 +695,56 @@ class LLMGateway:
             model=self._model,
             usage=usage,
             latency_ms=elapsed_ms,
+            prompt_version=self._prompt_version_for(scene),
         )
 
     # ------------------------------------------------------------------
     # 调用策略
     # ------------------------------------------------------------------
 
-    async def _lookup_cache(self, key: str) -> Optional[Dict[str, Any]]:
+    def _prompt_version_for(self, scene: Optional[str]) -> Optional[str]:
+        """★ 这次调用用的是**哪一版提示词**（2026-11 A4 / P1-8）
+
+        两条来源，前者优先：
+
+        1. `llm_context(prompt_version=...)` —— 懂业务的一方**显式声明**。
+           出题对照实验（A3′）必须走这条：同一个 `generate_questions` scene
+           会用 `"1"/"4"/"5"` 三种文本各跑一遍，`scene` 表达不了这个区别。
+        2. 按 `scene` 查 `prompts.SCENE_PROMPTS` —— 覆盖绝大多数单发场景。
+
+        都没有 ⇒ **None**（记 NULL）。绝不猜默认版：把"未知"写成 `"1"` 会让
+        未登记的调用伪装成第一版，污染按版本分组的统计 —— 与"没配价格时
+        `cost` 记 NULL 而不是 0"是同一条原则。
+        """
+        ctx = current_context()
+        if ctx.prompt_version:
+            return ctx.prompt_version
+        return prompt_version_for_scene(scene)
+
+    async def _lookup_cache(
+        self,
+        key: str,
+        scene: Optional[str] = None,
+    ) -> Optional[Dict[str, Any]]:
         """查响应缓存（阶段 4.7）；未命中或缓存不可用时返回 None
 
-        命中时**照样记一行 `llm_calls`**（`cached=True`、`cost=0`、
+        命中时**照样记一行 `llm_calls`**（`cached=True`、`cost=NULL`、
         `saved_tokens=N`）—— 记账表要能回答"这个月本可以花多少"，
         只记真实支出的话，缓存省下的钱在任何报表上都看不见。
+
+        ## 命中行的 `scene` 是**原场景**，不是 `"cache_hit"`（A4 修订）
+
+        改造前这里写死 `scene="cache_hit"`，真库因此有 **1138 行**永久失去
+        场景归属（"这个场景花了多少钱""开了缓存省了多少"两个问题都答不出来）。
+        "命中"这件事已经由 `cached=True` + `total_tokens=0` + `cost=NULL` 表达，
+        不需要再占用 scene 这个维度。
+
+        ⚠️ 这是**行为变更**：`llm_calls` 里不会再出现 `scene='cache_hit'`。
+        依赖它的下游要改判据（D2 的 `reconcile_ledger` 是已知的一处，
+        见 `llm_cache_service` 的模块说明与 IMPL-FINDINGS）。
+
+        调用方没给 scene 时（历史调用点），退回**缓存行自己记的 scene** ——
+        那总比 NULL 强，且这正是 `llm_cache.scene` 这一列存在的理由。
         """
         from ...database import get_session_factory
         from ..llm_cache_service import lookup
@@ -713,7 +754,20 @@ class LLMGateway:
             async with factory() as db:
                 hit = await lookup(db, key)
         except Exception as exc:  # noqa: BLE001 - 缓存是不可靠的旁路
-            logger.debug("查 LLM 缓存失败（当作未命中）: %s", exc)
+            # ⚠️ **WARNING，不是 DEBUG**（2026-11 审计乙 P1-3）。
+            #
+            # 这一层能捕获的是 lookup 之外的那半截（取会话工厂、开会话失败）；
+            # `lookup` 内部的查询错误由它自己记（同样已提到 WARNING）。
+            # 两处必须一致：只在其中一处提级，等于把另一半故障继续藏起来。
+            # 文案里点明 schema 与 `init_db()`，因为这是**最常见**的成因：
+            # 缺 `llm_cache.scene` / `prompt_version` 列时缓存恒不命中、每次全价。
+            logger.warning(
+                "查 LLM 缓存失败（当作未命中，本次调用照常进行）: %s —— "
+                "若是 `no such column` 一类错误，多半是 **schema 未迁移**"
+                "（缺 `llm_cache.scene` / `llm_cache.prompt_version` 列）："
+                "跑一次 `init_db()` 即可补齐。",
+                exc,
+            )
             return None
 
         if hit is None:
@@ -721,12 +775,13 @@ class LLMGateway:
 
         logger.info("LLM 缓存命中 | model=%s | saved_tokens=%d", self._model, hit.total_tokens)
         await record_call(
-            scene="cache_hit",
+            scene=scene or hit.scene,
             provider=self._provider,
             model=self._model,
             latency_ms=0,
             cached=True,
             saved_tokens=hit.total_tokens,
+            prompt_version=self._prompt_version_for(scene) or hit.prompt_version,
         )
         return hit.response
 
@@ -735,6 +790,7 @@ class LLMGateway:
         key: str,
         response: Dict[str, Any],
         usage: Optional[Dict[str, Any]],
+        scene: Optional[str] = None,
     ) -> None:
         """把成功响应写入缓存（阶段 4.7）
 
@@ -760,6 +816,9 @@ class LLMGateway:
                 finish_reason=response.get("finish_reason"),
                 ttl_days=self._cache_ttl_days,
                 session_factory=factory,
+                # A4：缓存行自己记一份"谁写的"，命中时才可能归因
+                scene=scene,
+                prompt_version=self._prompt_version_for(scene),
             )
         except Exception as exc:  # noqa: BLE001 - 写缓存失败不影响本次调用
             logger.warning("写 LLM 缓存失败（不影响本次调用）: %s", exc)

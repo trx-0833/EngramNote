@@ -23,7 +23,7 @@ import enum
 from datetime import datetime
 from typing import Any, Dict, Optional
 
-from sqlalchemy import Enum, String, Text, JSON, Integer, Float, ForeignKey
+from sqlalchemy import Enum, String, Text, JSON, Integer, Float, ForeignKey, Boolean, text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from .base import BaseModel, TZDateTime
@@ -38,6 +38,7 @@ class QuestionType(str, enum.Enum):
     - fill_blank: 填空题，关键概念留空
     - short_answer: 简答题，要求简明扼要回答
     """
+
     choice = "choice"
     fill_blank = "fill_blank"
     short_answer = "short_answer"
@@ -52,6 +53,7 @@ class DifficultyLevel(str, enum.Enum):
     - medium: 中等，需要理解和应用
     - hard: 困难，需要综合分析和推理
     """
+
     easy = "easy"
     medium = "medium"
     hard = "hard"
@@ -79,9 +81,10 @@ class QuizItem(BaseModel):
         created_at: 创建时间（继承自 BaseModel）
         updated_at: 更新时间（继承自 BaseModel）
     """
+
     __tablename__ = "quiz_items"
 
-    user_id: Mapped[str] = mapped_column(String, ForeignKey("users.id"), index=True, nullable=False)
+    user_id: Mapped[str] = mapped_column(String, ForeignKey("users.id", ondelete="CASCADE"), index=True, nullable=False)
     # 来源卡片 ID。
     #
     # ⚠️ **可空是 2026-10-22 改的**（此前 `nullable=False`），原因是一个真实缺陷：
@@ -96,9 +99,7 @@ class QuizItem(BaseModel):
     #    那里的注释已经写过这个道理：卡片会被重建，**题目/复习记录不该跟着消失**。
     #
     #    置空的语义是"这道题的原卡片已被重建，链接失效"，而不是"这道题没来源"。
-    card_id: Mapped[Optional[str]] = mapped_column(
-        String, ForeignKey("knowledge_cards.id"), index=True, nullable=True
-    )
+    card_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("knowledge_cards.id"), index=True, nullable=True)
     # 来源笔记 ID；物理删除笔记时置 NULL（题目随卡片存亡，提升卡片时悬挂保留）
     note_id: Mapped[Optional[str]] = mapped_column(
         String, ForeignKey("notes.id", ondelete="SET NULL"), index=True, nullable=True
@@ -120,6 +121,55 @@ class QuizItem(BaseModel):
     #: 会让"未知"伪装成"第一版"，而按版本比较题目质量正是这一列的用途。
     prompt_version: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
 
+    # ---- 影子生成（2026-11 AI 审计 B1）----
+    #
+    # 卡片侧重跑早有影子保护（`services/shadow_promotion`：新卡先生成成影子，
+    # 成功后单事务转正），**题目侧没有** —— 而"重新生成题目"会无条件删
+    # `QuizItem` + `ReviewLog`（真库 243 条复习历史一次性丢光）。
+    # 这两列就是把卡片侧那套搬到题目侧所需的全部字段。
+
+    #: 是否为影子（生成中、尚未转正的题目）
+    #:
+    #: 影子题**不参与**复习队列与统计：`review_service` 的到期查询必须带
+    #: `is_shadow == False`，否则用户会看到一批"还没确认"的新题插进复习流。
+    #: NOT NULL DEFAULT 0 ⇒ 历史行全是"非影子"（语义明确，不用回填）。
+    #:
+    #: ## ⚠️ `server_default` 不是装饰（2026-11 审计乙 P1-6）
+    #:
+    #: 老库的这一列是由 `_migrate_sqlite` 的
+    #: `ALTER TABLE quiz_items ADD COLUMN is_shadow BOOLEAN NOT NULL DEFAULT 0`
+    #: 加上去的 ⇒ **库里有默认值**。而全新库由 `create_all` 建表，如果这里只写
+    #: Python 侧的 `default=False`，建出来的列就**没有列默认**。两条路径不等价，
+    #: 后果可复现（审计实测）：
+    #:
+    #:     老库: INSERT INTO quiz_items(... 不写 is_shadow ...) → 成功，0
+    #:     新库: 同一条 INSERT                                   → IntegrityError
+    #:
+    #: ORM 正常路径会把 `default=False` 显式带上去，所以应用不炸；炸的是裸 SQL /
+    #: `INSERT … SELECT` / 行拷贝 / 任何"按老库行为写"的脚本 —— 也就是
+    #: **开发库（全新）炸、生产库（老库）不炸**，最难查的一类偏差。
+    #: `text("0")` 而不是 `"0"`：渲染成 `DEFAULT 0`（与迁移语句逐字一致），
+    #: 若写成字符串会渲染成 `DEFAULT '0'`，`PRAGMA table_info` 的 `dflt_value`
+    #: 就对不上了。
+    is_shadow: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=text("0"))
+
+    #: 内容指纹（**题干 + 答案 + 题型** 的 sha256 前 32 位，**不含选项**）
+    #:
+    #: 算法见 `services/shadow_promotion.py::quiz_content_hash`（NFKC + 空白归一化，
+    #: 所以模型只改空白/全角半角不算"内容变了"）。不含选项是刻意的：选项是呈现
+    #: 方式，算进指纹会让"同题必删"，而它在复用时会被就地更新。
+    #:
+    #: 转正时用它判断"这题还是不是同一题"：同内容 ⇒ 保留该题的复习记录
+    #: （间隔、重复次数、舒适度），否则删旧题并**同事务**删
+    #: `ReviewState(item_type="quiz")`，否则会留下永不清除的孤儿状态
+    #: （`note_service.purge_note` 已经这么做了，重跑这条路漏了）。
+    #:
+    #: 可空：本列引入前的历史行没有指纹（真库 3632 道**全部**如此，实测）。
+    #: ⚠️ 与卡片侧不同，历史行**不**按"无法判定 ⇒ 保留"处理：题干/答案/题型都在
+    #: 行上，"无法判定"在这里不成立，转正时会**现算**指纹再判定。照抄卡片侧
+    #: 那条会让第一次重跑"旧题全留 + 新题全转正" ⇒ 题目翻倍。
+    content_hash: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
+
     # ---- SM-2 间隔重复调度参数 ----
     # 复习间隔（天），首次为1天
     interval: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
@@ -132,8 +182,6 @@ class QuizItem(BaseModel):
         TZDateTime(timezone=True), nullable=True, default=None, index=True
     )
     # 上次复习时间
-    last_reviewed_at: Mapped[Optional[datetime]] = mapped_column(
-        TZDateTime(timezone=True), nullable=True, default=None
-    )
+    last_reviewed_at: Mapped[Optional[datetime]] = mapped_column(TZDateTime(timezone=True), nullable=True, default=None)
     # 累计复习次数
     review_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)

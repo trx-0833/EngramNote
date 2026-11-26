@@ -49,6 +49,7 @@ def get_sync_session() -> async_sessionmaker:
         _sync_engine = create_async_engine(db_url, echo=False)
         if db_url.startswith("sqlite"):
             from ..database import register_sqlite_pragmas
+
             register_sqlite_pragmas(_sync_engine)
         _sync_session_factory = async_sessionmaker(_sync_engine, expire_on_commit=False)
     return _sync_session_factory
@@ -144,6 +145,27 @@ def clear_progress_cache(task_id: Optional[str]) -> None:
         _PROGRESS_CACHE.pop(task_id, None)
 
 
+def stage_progress(base: float, span: float, done: int, total: int) -> float:
+    """阶段内真实进度（2026-11 审计 01-M8，pipeline-mechanism-plan §7 的轻量版）
+
+    progress = base + span × (done / total) —— 进度按**真实单位**（批次数、
+    章节数）计算，而不是 0.05→0.15→0.95 的写死占位。每次上报都会经
+    report_task_progress 刷新心跳，长阶段不再有 900s 无信号的误杀窗口，
+    用户也能区分"在跑"与"卡死"。
+
+    - total <= 0：没有可数单位时不冒进，返回 base；
+    - done 超出 total 时钳制到区间 [base, base + span]。
+    """
+    if total <= 0:
+        return base
+    frac = done / total
+    if frac < 0.0:
+        frac = 0.0
+    elif frac > 1.0:
+        frac = 1.0
+    return base + span * frac
+
+
 def task_id_of(celery_task) -> Optional[str]:
     """安全取出 Celery 任务的 task_id（任务未绑定 self 时返回 None）
 
@@ -157,6 +179,7 @@ def task_id_of(celery_task) -> Optional[str]:
 # ===========================================================================
 # 任务生命周期包装（三个阶段任务共用，避免三份重复实现）
 # ===========================================================================
+
 
 def begin_task_run(celery_task, note_id: Optional[str] = None) -> bool:
     """任务入口：建立/复用 task_runs 记录，并检查是否已被取消
@@ -182,10 +205,27 @@ def begin_task_run(celery_task, note_id: Optional[str] = None) -> bool:
             logger.info("任务已被取消，跳过执行: task_id=%s", task_id)
             return False
 
+        # 归属接线（2026-11 审计 01-B1 修复）：task_runs.user_id 必须在任务
+        # 创建时随行落库，api/tasks.py 的归属校验才有数据可依。
+        # 此前生产链路从不传 user_id —— 列恒 NULL，校验形同虚设。
+        user_id: Optional[str] = None
+        if note_id:
+            try:
+                session_factory = get_sync_session()
+                async with session_factory() as session:
+                    user_id = (
+                        await session.execute(select(Note.user_id).where(Note.id == note_id))
+                    ).scalar_one_or_none()
+            except Exception as exc:
+                # 查归属失败不阻断任务（与 ensure_task_run 同口径），
+                # 但要留日志：这一行的缺失在 2026-11 审计里被标为 Blocker
+                logger.warning("查询笔记归属失败（任务继续，归属列为空）: note_id=%s, %s", note_id, exc)
+
         await ensure_task_run(
             task_id,
             celery_task.name,
             note_id=note_id,
+            user_id=user_id,
             max_attempts=(getattr(celery_task, "max_retries", 0) or 0) + 1,
         )
         return True

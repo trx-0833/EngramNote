@@ -41,7 +41,45 @@ CONFIG_PY = BACKEND / "app" / "config.py"
 ENV_EXAMPLE = BACKEND / ".env.example"
 
 #: `    field_name: type = default` —— 只取 Settings 类的字段定义行
+#:
+#: ## 为什么必须先切出 `class Settings` 的类体（2026-11-22）
+#:
+#: 这条正则只凭"4 空格缩进 + `名字: 类型`"就认定是 Settings 字段，而
+#: `config.py` 里**任何**别的 dataclass 都长得一样。A4（AI 审计）在
+#: `config.py` 里加了 `LLMPriceEntry` 与 `LLM_DEFAULT_PRICE_TABLE`，于是
+#: `provider` / `model` / `input_per_1m` / `source_url` … 全被当成"面向用户的
+#: 配置项"，一致性测试当场红 —— 而错误信息会把人指向 `.env.example`
+#: （"补齐：gen_env_example.py --append"），**方向完全错了**：该补的是模板，
+#: 不该被要求登记的是一个价目表条目的内部字段。
+#:
+#: 所以改成先把 `class Settings` 的类体切出来再扫。切法用缩进：从
+#: `class Settings` 那一行之后，一直取到出现"顶格且非空"的行为止。
 _FIELD_RE = re.compile(r"^    ([a-z_][a-z0-9_]*)\s*:\s*[A-Za-z\[]", re.M)
+
+#: `class Settings` 声明行
+_SETTINGS_CLASS_RE = re.compile(r"^class\s+Settings\b.*?:\s*$", re.M)
+
+
+def _settings_class_body(source: str) -> str:
+    """切出 `class Settings` 的类体（按缩进，不含类声明行本身）
+
+    找不到类声明时**返回空串**而不是抛异常 —— 生成器是个辅助脚本，
+    "类被改名了"应当表现为"字段集为空 ⇒ 明显不对"，而不是一个 traceback
+    把人挡在门外。实际上空字段集会让一致性测试立刻红（缺失 0 / 未知全部），
+    同样是显式失败，只是更易读。
+    """
+    match = _SETTINGS_CLASS_RE.search(source)
+    if match is None:
+        return ""
+    start = match.end() + 1
+    lines: list[str] = []
+    for line in source[start:].splitlines():
+        # 类体结束：出现顶格的非空行（新类 / 新函数 / 模块级语句）
+        if line and not line.startswith((" ", "\t")):
+            break
+        lines.append(line)
+    return "\n".join(lines)
+
 
 #: 模板里的一条变量（生效行或注释行都算）
 _ENV_RE = re.compile(r"^#?\s*([A-Z][A-Z0-9_]{2,})\s*=", re.M)
@@ -68,7 +106,8 @@ GROUPS = [
 
 def settings_fields() -> list[str]:
     source = CONFIG_PY.read_text(encoding="utf-8")
-    fields = _FIELD_RE.findall(source)
+    body = _settings_class_body(source)
+    fields = _FIELD_RE.findall(body)
     return [f for f in fields if f not in NOT_USER_FACING]
 
 

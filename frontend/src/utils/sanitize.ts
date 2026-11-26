@@ -1,4 +1,4 @@
-﻿/**
+/**
  * @file Markdown HTML 白名单消毒
  * @description 在 Markdown 渲染为 HTML 后、进入 DOM 前，用 DOMPurify 做白名单消毒，
  * 阻止 <script>、<iframe>、事件属性（onerror 等）等原始 HTML 注入。
@@ -76,5 +76,10 @@ DOMPurify.addHook('afterSanitizeAttributes', (node) => {
  */
 export function sanitizeHtml(dirty: string): string {
   if (!dirty) return '';
+  // ⚠️ 2026-11 安全审计 V-3：不得引入 SAFE_FOR_TEMPLATES / IN_PLACE /
+  // PARSER_MEDIA_TYPE=application/xhtml+xml 这三个选项，除非重新评估
+  // dompurify 的 GHSA-cg2g-xh64-v4q7 / GHSA-mrv2-3pqr-j5jr /
+  // GHSA-c6gr-qvv4-5v3f 三条绕过公告 —— 当前调用形态对三条公告逐条
+  // 核实不可达，但消毒器是全站 XSS 的唯一防线，改选项前必须重查。
   return DOMPurify.sanitize(dirty, { ALLOWED_TAGS, ALLOWED_ATTR });
 }

@@ -67,7 +67,6 @@ _RULES: Tuple[Tuple[str, int, str], ...] = (
     # 登出更简单（一次更新），阈值给一半。
     (r"^/api/auth/refresh$", 60, "refresh"),
     (r"^/api/auth/logout$", 30, "logout"),
-
     # LLM 端点：每次调用都产生真实费用
     (r"^/api/understanding/[^/]+/start$", 10, "llm"),
     (r"^/api/understanding/[^/]+/generate-questions$", 10, "llm"),
@@ -81,7 +80,6 @@ _RULES: Tuple[Tuple[str, int, str], ...] = (
     (r"^/api/assessment/compare$", 10, "llm"),
     (r"^/api/assessment/generate-quiz$", 10, "llm"),
     (r"^/api/graph/suggest$", 10, "llm"),
-    (r"^/api/graph/suggest-semantic$", 10, "llm"),
     # 联合分析（资料 + 用户笔记）与拓展生成：都是一次完整的多轮 LLM 会话
     (r"^/api/knowledge/links/[^/]+/extract-combined$", 5, "llm"),
     (r"^/api/knowledge/cards/[^/]+/generate-extension$", 10, "llm"),
@@ -90,7 +88,6 @@ _RULES: Tuple[Tuple[str, int, str], ...] = (
     (r"^/api/review/submit$", 60, "llm"),
     (r"^/api/review/quick/[^/]+/submit$", 60, "llm"),
     (r"^/api/review/cards/[^/]+/submit$", 60, "llm"),
-
     # 任务类（消耗磁盘与算力，不直接花钱）
     (r"^/api/cleaning/[^/]+/start$", 10, "task"),
     # ⚠️ 真实路径是 `/api/upload/{note_id}/retry`（重跑转换），不是 notes 下的 retry。
@@ -98,7 +95,10 @@ _RULES: Tuple[Tuple[str, int, str], ...] = (
     (r"^/api/upload/[^/]+/retry$", 10, "task"),
     # 扫描导入：会遍历项目 source/ 目录并触发转换，属于重活
     (r"^/api/projects/[^/]+/scan$", 10, "task"),
-
+    # 手动备份（2026-11 审计 02 → F1）：磁盘 I/O + VACUUM INTO。端点内已有
+    # 60 秒冷却（BACKUP_NOW_COOLDOWN_SECONDS），这里是第二层的分钟窗口，
+    # 挡的是绕过冷却直连滥用的形态；两层并存无害。
+    (r"^/api/settings/backup-now$", 10, "task"),
     # 上传：大文件写入磁盘，且会触发转换
     (r"^/api/upload$", 30, "upload"),
     (r"^/api/upload/prepare$", 30, "upload"),
@@ -133,11 +133,7 @@ def _effective_client_ip(request: Request) -> str:
     peer = request.client.host if request.client else "unknown"
 
     settings = get_settings()
-    trusted = {
-        item.strip()
-        for item in (settings.trusted_proxies or "").split(",")
-        if item.strip()
-    }
+    trusted = {item.strip() for item in (settings.trusted_proxies or "").split(",") if item.strip()}
     if not trusted or peer not in trusted:
         return peer
 
@@ -230,7 +226,11 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         if not allowed:
             logger.warning(
                 "限流触发 | rule=%s | key=%s | limit=%d/%ds | path=%s",
-                rule, key, limit, WINDOW_SECONDS, request.url.path,
+                rule,
+                key,
+                limit,
+                WINDOW_SECONDS,
+                request.url.path,
             )
             return JSONResponse(
                 status_code=429,

@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import uuid
+from datetime import datetime, timedelta, timezone
 
 import pytest
 from fastapi.testclient import TestClient
@@ -15,6 +16,15 @@ from sqlalchemy import insert, select
 from app.models.user import User
 from app.services import qa_history_service as svc
 from app.services.auth_service import create_access_token
+
+#: 游标分页用例的**固定时间基准**（2026-11-23）
+#:
+#: 为什么不让 `record_turn` 自己写时间：它用应用侧 `_now()`，而本机 Windows 时钟粒度
+#: 实测约 15.6ms（连续两次 `datetime.now(utc)` 取值完全相同，2000/2000）。三次紧邻的
+#: `record_turn` 很容易落在**同一刻度**里，于是 `order_by(created_at DESC, id DESC)`
+#: 退化成按随机 UUID 排 ⇒ 同一页随机返回 ['q1','q2'] 或 ['q2','q1']，用例随机红。
+#: 把时间轴钉死，用例只验**游标语义**，不验时钟分辨率。
+BASE_TS = datetime(2026, 1, 1, 12, 0, 0, tzinfo=timezone.utc)
 
 
 def _client() -> TestClient:
@@ -87,6 +97,33 @@ class TestCursorPaging:
             for i in range(3):
                 await svc.record_turn(db, user_id=uid, session=session, question=f"q{i}", answer=f"a{i}")
             await db.commit()
+
+            # ── 把三轮的 `created_at` 显式拉开（2026-11-23，全量门禁第 3 次踩到）──
+            #
+            # `record_turn` 用应用侧 `_now()` 写 `created_at`，而本机 Windows 的时钟粒度
+            # 实测约 15.6ms（连续两次 `datetime.now(utc)` 完全相同，2000/2000）。三次
+            # 紧邻的 `record_turn` 很容易落在**同一刻度**里，于是分页的
+            # `order_by(created_at DESC, id DESC)` 退化成按随机 UUID 排 —— 这一页会
+            # 随机返回 ['q1','q2'] 或 ['q2','q1']，用例随机红。
+            #
+            # 注意这**不是**被测代码的缺陷：`(created_at, id)` 复合排序本身就是为
+            # "同一时刻"准备的确定性兜底（`qa_history_service.py:606` 有注释），
+            # 只是"同一时刻内按 UUID 排"这件事无法被断言成 q0<q1<q2。
+            # 所以在这里把时间轴钉死：本用例要验的是**游标分页**，不是时钟分辨率。
+            #
+            # 别改成 `sleep`：15.6ms 粒度下要稳定就得睡 60ms × 3，纯浪费，而且仍在
+            # 赌下一次取值的边界。
+            from sqlalchemy import update as _update
+
+            from app.models.qa_history import QATurn as _QATurn
+
+            for i in range(3):
+                await db.execute(
+                    _update(_QATurn)
+                    .where(_QATurn.session_id == session.id, _QATurn.question == f"q{i}")
+                    .values(created_at=BASE_TS + timedelta(seconds=i))
+                )
+            await db.commit()
             return session.id
 
     async def test_before_returns_older_turns_and_reports_has_more(self, test_db):
@@ -115,6 +152,67 @@ class TestCursorPaging:
         body = client.get(f"/api/qa/sessions/{sid}?before={uuid.uuid4()}", headers=_auth(uid)).json()
         assert body["turns"] == []
         assert body["has_more"] is False
+
+
+@pytest.mark.asyncio
+class TestSameTickCursorStability:
+    """★ 同刻多轮 ⇒ 游标分页的顺序必须等于**插入序**（2026-11-23，M1 P1 产品侧）
+
+    与 `TestCursorPaging._seed_three_turns` **刻意相反**：
+
+    - 那里把三轮的时间**钉开**（`BASE_TS + i 秒`），是为了只验游标语义、不赌时钟；
+    - 这里把三轮的时间**改成同一个值** —— 造出"同刻度"的**事实**（不是概率），
+      验证产品侧按 `(created_at, rowid)` 定序之后，分页仍然稳定且与插入序一致。
+
+    修复前（按 `(created_at, id)` 排）这条会随机返回 `q1/q2` 的任意顺序，
+    且两次请求可能不同；修复后必须是 `q1, q2`，并且连跑两次一模一样。
+    """
+
+    async def _seed_same_tick(self, test_db, uid: str) -> str:
+        from sqlalchemy import update as _update
+
+        from app.models.qa_history import QATurn as _QATurn
+
+        async with test_db() as db:
+            await _seed_user(db, uid)
+            session = await svc.get_or_create_session(db, user_id=uid, first_question="q0")
+            for i in range(3):
+                await svc.record_turn(db, user_id=uid, session=session, question=f"q{i}", answer=f"a{i}")
+            await db.commit()
+            await db.execute(_update(_QATurn).where(_QATurn.session_id == session.id).values(created_at=BASE_TS))
+            await db.commit()
+            sid = session.id
+            stamps = (await db.execute(select(_QATurn.created_at).where(_QATurn.session_id == sid))).scalars().all()
+        assert len(stamps) == 3, f"夹具前提不成立：应当有 3 轮，实际 {len(stamps)}"
+        assert len(set(stamps)) == 1, f"夹具前提不成立：三轮 created_at 应当完全相同，实际 {stamps}"
+        return sid
+
+    async def test_latest_page_is_stable_and_follows_insertion_order(self, test_db):
+        uid = str(uuid.uuid4())
+        sid = await self._seed_same_tick(test_db, uid)
+        client = _client()
+
+        first = client.get(f"/api/qa/sessions/{sid}?turns_limit=2", headers=_auth(uid)).json()
+        assert [t["question"] for t in first["turns"]] == ["q1", "q2"], "同刻三轮必须按插入序取最近两轮"
+        assert first["has_more"] is True, "更早还有 q0"
+
+        again = client.get(f"/api/qa/sessions/{sid}?turns_limit=2", headers=_auth(uid)).json()
+        assert [t["question"] for t in again["turns"]] == ["q1", "q2"], (
+            "同一页两次请求给出了不同顺序 —— 同一刻度内又按随机 UUID 排了"
+        )
+
+    async def test_cursor_page_walks_back_to_the_earlier_turn(self, test_db):
+        uid = str(uuid.uuid4())
+        sid = await self._seed_same_tick(test_db, uid)
+        client = _client()
+
+        first = client.get(f"/api/qa/sessions/{sid}?turns_limit=2", headers=_auth(uid)).json()
+        second = client.get(
+            f"/api/qa/sessions/{sid}?turns_limit=2&before={first['turns'][0]['id']}",
+            headers=_auth(uid),
+        ).json()
+        assert [t["question"] for t in second["turns"]] == ["q0"], "同刻并列时游标翻页取错了行（漏页/重复）"
+        assert second["has_more"] is False
 
 
 @pytest.mark.asyncio

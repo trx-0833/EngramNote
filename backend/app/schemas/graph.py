@@ -14,8 +14,10 @@ from ..models.knowledge_card import CardType
 
 # --- 图数据响应模型 ---
 
+
 class GraphNode(BaseModel):
     """图节点，对应一张知识卡片"""
+
     id: str
     title: str
     card_type: CardType
@@ -38,6 +40,7 @@ class GraphNode(BaseModel):
 
 class GraphEdge(BaseModel):
     """图边，对应一条卡片关系"""
+
     id: str
     source: str
     target: str
@@ -62,14 +65,17 @@ class GraphEdge(BaseModel):
 
 class GraphData(BaseModel):
     """完整图数据，包含所有节点和边"""
+
     nodes: List[GraphNode]
     edges: List[GraphEdge]
 
 
 # --- 建议关系响应模型 ---
 
+
 class SuggestedRelation(BaseModel):
     """自动建议的关系，附带卡片标题便于展示"""
+
     id: str
     card_id_1: str
     card_id_2: str
@@ -80,18 +86,22 @@ class SuggestedRelation(BaseModel):
 
 # --- 关系操作请求模型 ---
 
+
 class ConfirmRelationRequest(BaseModel):
     """确认建议关系请求"""
+
     relation_id: str
 
 
 class RejectRelationRequest(BaseModel):
     """拒绝建议关系请求"""
+
     relation_id: str
 
 
 class CreateRelationRequest(BaseModel):
     """手动创建关系请求"""
+
     card_id_1: str
     card_id_2: str
     relation_type: str
@@ -99,18 +109,22 @@ class CreateRelationRequest(BaseModel):
 
 class BatchConfirmRequest(BaseModel):
     """批量确认建议关系请求"""
+
     relation_ids: List[str]
 
 
 class BatchRejectRequest(BaseModel):
     """批量拒绝建议关系请求"""
+
     relation_ids: List[str]
 
 
 # --- 图谱统计 ---
 
+
 class RelationTypeCount(BaseModel):
     """按关系类型的统计"""
+
     relation_type: str
     count: int
 
@@ -142,6 +156,7 @@ class SuspectedDuplicatePair(BaseModel):
 
 class GraphStats(BaseModel):
     """知识图谱统计数据"""
+
     total_nodes: int
     total_edges: int
     confirmed_edges: int
@@ -162,8 +177,10 @@ class GraphStats(BaseModel):
 
 # --- 节点子图 ---
 
+
 class NodeSubgraph(BaseModel):
     """某个节点及其直接邻居的子图"""
+
     center_node: GraphNode
     neighbor_nodes: List[GraphNode]
     edges: List[GraphEdge]
@@ -171,8 +188,10 @@ class NodeSubgraph(BaseModel):
 
 # --- 图搜索结果 ---
 
+
 class GraphSearchResult(BaseModel):
     """图搜索单条结果"""
+
     id: str
     title: str
     card_type: CardType
@@ -183,6 +202,7 @@ class GraphSearchResult(BaseModel):
 
 class GraphSearchResponse(BaseModel):
     """图搜索结果"""
+
     items: List[GraphSearchResult]
     total: int
 
@@ -192,6 +212,7 @@ class GraphSearchResponse(BaseModel):
 # 以下 4 个模型的字段**逐个对着 graph_service 的返回字典抄**（见各模型的
 # 出处注释）。刻意不给"可能不存在的字段"留 optional 默认值：
 # 契约的价值就在于"声明了的一定有"，把实际恒在的字段写成可选会让前端白写判空。
+
 
 class GraphRelationOperationResponse(BaseModel):
     """单条关系操作结果（确认 / 拒绝 / 手动创建 / 删除）
@@ -257,30 +278,12 @@ class GraphBatchOperationResponse(BaseModel):
     failed_count: int = 0
 
 
-class SemanticRelationsResponse(BaseModel):
-    """LLM 语义关系推断的结果
-
-    出处：`graph_service.suggest_semantic_relations` 的两处 return
-    （`graph.py:300` 的端点直接原样转发）：
-
-    - 卡片不足 2 张：`{success: True, new_count: 0, skipped_count: 0, message: "卡片数量不足"}`
-    - 正常结束：`{success, new_count, skipped_count, message}`（message 是拼出来的中文摘要）
-
-    ⚠️ 这个端点在漂移报告里被记为 `SCHEMA_LOOSE`（`Dict[str, Any]` →
-    `additionalProperties: true`），它是本轮 22 个端点里唯一一个
-    "看着有声明、实际等于没声明"的。
-    """
-
-    success: bool
-    new_count: int
-    skipped_count: int
-    message: str
-
-
 # --- 节点位置持久化 ---
+
 
 class NodePosition(BaseModel):
     """节点位置信息"""
+
     node_id: str
     x: float
     y: float
@@ -288,4 +291,5 @@ class NodePosition(BaseModel):
 
 class SaveLayoutRequest(BaseModel):
     """保存图谱布局请求"""
+
     positions: List[NodePosition]

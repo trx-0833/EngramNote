@@ -38,10 +38,11 @@ class Project(BaseModel):
         created_at: 创建时间（继承自 BaseModel）
         updated_at: 更新时间（继承自 BaseModel）
     """
+
     __tablename__ = "projects"
 
     # 所属用户，建立索引加速按用户查询
-    user_id: Mapped[str] = mapped_column(String, ForeignKey("users.id"), index=True, nullable=False)
+    user_id: Mapped[str] = mapped_column(String, ForeignKey("users.id", ondelete="CASCADE"), index=True, nullable=False)
     # 项目显示名称
     name: Mapped[str] = mapped_column(String(200), nullable=False)
     # 项目描述，可选

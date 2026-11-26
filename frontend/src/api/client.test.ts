@@ -350,7 +350,7 @@ describe('API 客户端：Content-Disposition 文件名解析', () => {
    */
 
   it('★ 优先 filename*（否则中文会变成一串下划线）', () => {
-    const name = '拉哇水电站运行规程学习.md';
+    const name = '示例水电站运行规程学习.md';
     const header = `attachment; filename="__________.md"; filename*=UTF-8''${encodeURIComponent(name)}`;
 
     expect(parseContentDispositionFilename(header)).toBe(name);

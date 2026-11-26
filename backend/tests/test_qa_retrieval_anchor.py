@@ -21,8 +21,8 @@ class TestAnchorTitles:
 
     def test_anchor_goes_first(self):
         """锚点放最前：查询向量对靠前内容权重更高，而"那它呢"本身没有信息量"""
-        got = build_retrieval_query("上一问", "那它呢？", ["拉哇水电站运行规程"])
-        assert got == "拉哇水电站运行规程 上一问 那它呢？"
+        got = build_retrieval_query("上一问", "那它呢？", ["示例水电站运行规程"])
+        assert got == "示例水电站运行规程 上一问 那它呢？"
 
     def test_anchor_without_prev(self):
         assert build_retrieval_query(None, "那它呢？", ["油系统技术标准"]) == "油系统技术标准 那它呢？"

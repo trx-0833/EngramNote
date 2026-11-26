@@ -25,11 +25,11 @@ import enum
 from datetime import datetime
 from typing import Any, Dict, Optional
 
-from sqlalchemy import Enum, Integer, String, Text, JSON, DateTime
+from sqlalchemy import Enum, Integer, String, Text, JSON
 from sqlalchemy.orm import Mapped, mapped_column
 from sqlalchemy import ForeignKey
 
-from .base import BaseModel
+from .base import BaseModel, TZDateTime
 
 
 class SourceType(str, enum.Enum):
@@ -40,6 +40,7 @@ class SourceType(str, enum.Enum):
     - PDF/图片/Office 文档 → 调用 Mineru 转换为 Markdown
     - 音视频 → 调用 ASR 引擎转写为文本
     """
+
     pdf = "pdf"
     image = "image"
     docx = "docx"
@@ -58,6 +59,7 @@ class NoteRole(str, enum.Enum):
     - material: 学习资料（从外部文档上传转换而来）
     - personal_note: 我的笔记（用户自己撰写的笔记）
     """
+
     material = "material"
     personal_note = "personal_note"
 
@@ -83,16 +85,17 @@ class NoteStatus(str, enum.Enum):
     - archived: 已归档，处理完成
     - failed: 处理失败（转换阶段），error_message 中记录原因
     """
-    uploading = "uploading"       # 上传中
-    converting = "converting"     # 转换中（Mineru/ASR 处理）
-    converted = "converted"       # 已转换为 Markdown
-    cleaning = "cleaning"         # 清洗中
-    cleaned = "cleaned"           # 已清洗
+
+    uploading = "uploading"  # 上传中
+    converting = "converting"  # 转换中（Mineru/ASR 处理）
+    converted = "converted"  # 已转换为 Markdown
+    cleaning = "cleaning"  # 清洗中
+    cleaned = "cleaned"  # 已清洗
     cleaning_failed = "cleaning_failed"  # 清洗失败（与转换失败 failed 区分）
-    learning = "learning"         # 学习理解中
+    learning = "learning"  # 学习理解中
     learning_failed = "learning_failed"  # 学习理解失败（用户可重新触发理解）
-    archived = "archived"         # 已归档
-    failed = "failed"             # 处理失败（转换阶段）
+    archived = "archived"  # 已归档
+    failed = "failed"  # 处理失败（转换阶段）
 
 
 class Note(BaseModel):
@@ -118,10 +121,11 @@ class Note(BaseModel):
         created_at: 创建时间（继承自 BaseModel）
         updated_at: 更新时间（继承自 BaseModel）
     """
+
     __tablename__ = "notes"
 
     # 所属用户，建立索引加速按用户查询
-    user_id: Mapped[str] = mapped_column(String, ForeignKey("users.id"), index=True, nullable=False)
+    user_id: Mapped[str] = mapped_column(String, ForeignKey("users.id", ondelete="CASCADE"), index=True, nullable=False)
     # 笔记标题，默认为"未命名笔记"，可由用户或 AI 修改
     title: Mapped[str] = mapped_column(String(500), nullable=False, default="未命名笔记")
     # 文件来源类型，决定转换处理方式
@@ -149,7 +153,7 @@ class Note(BaseModel):
     # 避免与 SQLAlchemy 的 metadata 属性冲突
     metadata_: Mapped[Optional[Dict[str, Any]]] = mapped_column("metadata", JSON, nullable=True)
     # 移入回收站的时间戳（回收站软删除标记），NULL 表示未删除
-    trashed_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True, index=True)
+    trashed_at: Mapped[Optional[datetime]] = mapped_column(TZDateTime(timezone=True), nullable=True, index=True)
 
     @classmethod
     def not_trashed(cls, note_id_col):
@@ -190,9 +194,8 @@ class Note(BaseModel):
         FROM 对象/实体，传一个列会抛 `ArgumentError` —— 实测踩过。）
         """
         from sqlalchemy import or_, select
+
         return or_(
             note_id_col.is_(None),
-            select(cls.id).where(
-                cls.id == note_id_col, cls.trashed_at.is_(None)
-            ).exists().correlate_except(cls),
+            select(cls.id).where(cls.id == note_id_col, cls.trashed_at.is_(None)).exists().correlate_except(cls),
         )

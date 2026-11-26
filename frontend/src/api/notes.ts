@@ -7,6 +7,8 @@ import {
   authorizedFetch,
   downloadRequest,
   notifyTokenExpired,
+  readErrorBody,
+  ApiError,
   type Note,
   type NoteDetail,
   type NoteListResponse,
@@ -361,18 +363,16 @@ export async function askNoteQuestionStream(
   if (!response.ok) {
     if (response.status === 401) {
       notifyTokenExpired();
-      throw new Error('登录已过期，请重新登录');
+      // 2026-11 审计 05-M3：并入 client.ts 的统一错误通道（ApiError + i18n）。
+      // 旧实现手抄了一份错误体解析、抛普通 Error（下游拿不到 error_code 做
+      // 分流），且这里硬编码中文——英文界面会弹出「登录已过期」。
+      throw new ApiError(translate('apiErrors.sessionExpired'));
     }
-    const error = await response.json().catch(() => ({ detail: response.statusText }));
-    const detail = Array.isArray(error.detail)
-      ? error.detail
-          .map((e: { msg?: string; message?: string }) => e.msg || e.message || String(e))
-          .join('; ')
-      : error.detail || translate('misc.requestFailed', { status: response.status });
-    throw new Error(detail);
+    const { detail, code } = await readErrorBody(response);
+    throw new ApiError(detail, code);
   }
   if (!response.body) {
-    throw new Error('浏览器不支持流式响应');
+    throw new Error(translate('apiErrors.unsupportedStream'));
   }
   return response.body;
 }

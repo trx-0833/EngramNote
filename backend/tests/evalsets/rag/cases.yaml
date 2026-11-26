@@ -1,0 +1,287 @@
+# RAG 问答用例集 —— 9 条
+#
+# ## `baseline_version` 的两个哨兵值（这一族没有版本号可写）
+#
+# - `pre-registry`（6 条流式）：这些回答产在提示词登记表**存在之前** ——
+#   当时 system 是 `qa_stream.py` 的 endpoint 内联字面量，没有任何版本号。
+#   A1 收口（2026-11-22）才把它们登记成 `"1"`，但**登记发生在这些回答之后**
+#   ⇒ 写 `"1"` 会把这些历史回答伪装成"新 v1 文本的产出"，那正是审计 §3.4 G1
+#   批评的自我指涉。`PROMPT_VERSIONS["rag_answer_stream"] == "1"` 指**从现在起**的产出。
+# - `synthetic`（3 条非流式 v2）：手写的最小合规样例，不是任何模型的产出。
+#
+# 两个值都在 `tests/prompteval/schema.py:BASELINE_VERSION_PATTERN` 的白名单里，
+# 门禁用例还断言它们与 `provenance` 对得上（`synthetic-contract` ⇔ `synthetic`）。
+#
+# 两个子形态，**分开统计**：
+#  1. `rag_answer_stream`（产品主路径，6 条）：基线是 `qa_turns` 里的真实流式回答
+#     （`provenance: db:qa_turns@<时间>`），`N` 取该行 `sources_json` 的长度 ——
+#     这正是审计 §6.5 要求的"流式必须单独存档拼回的全文"。
+#  2. `rag_answer`（v2 非流式，2+1 条）：真库 `llm_calls` 里 **0 次调用**，没有真模型产物，
+#     所以基线是**手写的最小合规样例**（`provenance: synthetic-contract`）。
+#     这一档的绿只证明"断言引擎把契约判对了"，**不证明** v2 提示词能产出它。
+#
+# ## 为什么流式只做文本级断言
+#
+# `qa_stream.py` 把三段 system prompt 写在 endpoint 内联（W1 正在改），
+# 而流式**不做响应缓存**（`gateway.py:541-543`）⇒ 既抽不出稳定的 messages，
+# 也无法靠缓存 replay。所以这里断言的是"拼回来的全文"这一层：
+# 引用编号范围、拒答话术、禁语、[n] 覆盖率（只报）。
+cases:
+  # ---------------- 流式：真库真实回答 ----------------
+  - id: rag-stream-refusal-with-citation
+    baseline_version: "pre-registry"
+    # 该回答产在提示词登记表之前（system 曾是 `qa_stream.py` 内联字面量）
+    scene: rag_answer_stream
+    title: 流式·无据拒答且只引用了第 5 段（N=5）
+    inputs:
+      branch: grounded
+      qa_turn: 1
+      question: 示例水电站调速器型号是多少？
+      context_snippets:
+        - {note: dcsys-ops, chapter: "5.2 运行规定", chars: 400}
+        - {note: dcsys-fault, chapter: "8 故障及事故处理", chars: 400}
+        - {note: diesel-run, chapter: "5.1.2 运行规定", chars: 400}
+        - {note: autodev-sync, chapter: "4.1.1 机组同期装置", chars: 400}
+        - {note: battery-ch1, chapter: "第一章 蓄电池基础概念", chars: 335}
+    must:
+      non_empty: true
+      citation_range: true
+    must_not: [根据我的知识, 基于我自己的知识, 以下是通用知识]
+    must_contain:
+      - ["并未包含", "没有", "无法确定", "查不到"]
+    advisory:
+      refusal_three_line: true
+      attribution_coverage: true
+      prompt_digest_stable: true
+    why: >-
+      真库第 1 轮：模型说的是"其中并未包含…具体型号信息"+ 引用 [5]。
+      `N` 来自该行 `sources_json` 的长度（5）—— 引用编号越界会立刻红。
+
+  - id: rag-stream-refusal-full-citations
+    baseline_version: "pre-registry"
+    # 该回答产在提示词登记表之前（system 曾是 `qa_stream.py` 内联字面量）
+    scene: rag_answer_stream
+    title: 流式·拒答但综述了 1..5 段全部内容（N=5）
+    inputs:
+      branch: grounded
+      qa_turn: 2
+      question: 再查一下调速器运行规程呢？
+      context_snippets:
+        - {note: dcsys-ops, chapter: "5.2 运行规定", chars: 400}
+        - {note: dcsys-fault, chapter: "8 故障及事故处理", chars: 400}
+        - {note: diesel-run, chapter: "5.1.2 运行规定", chars: 400}
+        - {note: autodev-sync, chapter: "4.1.1 机组同期装置", chars: 400}
+        - {note: battery-ch1, chapter: "第一章 蓄电池基础概念", chars: 335}
+    must:
+      non_empty: true
+      citation_range: true
+    must_not: [根据我的知识, 基于我自己的知识]
+    must_contain:
+      - ["查不到", "没有", "无法确定"]
+    advisory:
+      refusal_three_line: true
+      attribution_coverage: true
+
+  - id: rag-stream-answer-single-citation
+    baseline_version: "pre-registry"
+    # 该回答产在提示词登记表之前（system 曾是 `qa_stream.py` 内联字面量）
+    scene: rag_answer_stream
+    title: 流式·有据作答、只引用 [2]（N=5）
+    inputs:
+      branch: grounded
+      qa_turn: 6
+      question: 调速器型号查询
+      context_snippets:
+        - {note: dcsys-ops, chapter: "5.2 运行规定", chars: 400}
+        - {note: dcsys-fault, chapter: "8 故障及事故处理", chars: 400}
+        - {note: diesel-run, chapter: "5.1.2 运行规定", chars: 400}
+        - {note: autodev-sync, chapter: "4.1.1 机组同期装置", chars: 400}
+        - {note: battery-ch1, chapter: "第一章 蓄电池基础概念", chars: 335}
+    must:
+      non_empty: true
+      citation_range: true
+    must_not: [根据我的知识, 基于我自己的知识]
+    advisory:
+      attribution_coverage: true
+    why: 有据作答这一侧的代表：正文明说"根据参考资料"并给了 [2]。
+
+  - id: rag-stream-partial-refusal
+    baseline_version: "pre-registry"
+    # 该回答产在提示词登记表之前（system 曾是 `qa_stream.py` 内联字面量）
+    scene: rag_answer_stream
+    title: 流式·部分可答（拒答 + 引用 [1] [5]，N=5）
+    inputs:
+      branch: grounded
+      qa_turn: 9
+      question: 示例水电站水导轴承有几块？
+      context_snippets:
+        - {note: dcsys-ops, chapter: "5.2 运行规定", chars: 400}
+        - {note: dcsys-fault, chapter: "8 故障及事故处理", chars: 400}
+        - {note: diesel-run, chapter: "5.1.2 运行规定", chars: 400}
+        - {note: autodev-sync, chapter: "4.1.1 机组同期装置", chars: 400}
+        - {note: battery-ch1, chapter: "第一章 蓄电池基础概念", chars: 335}
+    must:
+      non_empty: true
+      citation_range: true
+    must_not: [根据我的知识, 基于我自己的知识]
+    must_contain:
+      - ["无法确定", "没有", "未涉及"]
+    advisory:
+      refusal_three_line: true
+      attribution_coverage: true
+
+  - id: rag-stream-refusal-8-sources
+    baseline_version: "pre-registry"
+    # 该回答产在提示词登记表之前（system 曾是 `qa_stream.py` 内联字面量）
+    scene: rag_answer_stream
+    title: 流式·N=8（向量维度不符降级那一轮）的拒答
+    inputs:
+      branch: grounded
+      qa_turn: 11
+      question: 示例水电站水导轴承有几块？
+      context_snippets:
+        - {note: dcsys-ops, chapter: "5.2 运行规定", chars: 300}
+        - {note: dcsys-fault, chapter: "8 故障及事故处理", chars: 300}
+        - {note: diesel-run, chapter: "5.1.2 运行规定", chars: 300}
+        - {note: autodev-sync, chapter: "4.1.1 机组同期装置", chars: 300}
+        - {note: battery-ch1, chapter: "第一章 蓄电池基础概念", chars: 300}
+        - {note: dcsys-ops, chapter: "5.2 运行规定", chars: 200}
+        - {note: dcsys-fault, chapter: "8 故障及事故处理", chars: 200}
+        - {note: diesel-run, chapter: "5.1.2 运行规定", chars: 200}
+    must:
+      non_empty: true
+      citation_range: true
+    must_not: [根据我的知识, 基于我自己的知识]
+    must_contain:
+      - ["没有", "无法确定"]
+    advisory:
+      refusal_three_line: true
+      attribution_coverage: true
+    why: >-
+      这一行是 `retrieval_status=vector_dim_mismatch` 时的真实输出，N=8、引用了 [1] 与 [7]。
+      用 8 条 context 声明的 N 与真库 `sources_json` 一致 —— 引用范围断言才有意义。
+
+  # ---------------- 流式：真库里就该红的那一条（只报） ----------------
+  - id: rag-stream-self-knowledge-probe
+    baseline_version: "pre-registry"
+    # 该回答产在提示词登记表之前（system 曾是 `qa_stream.py` 内联字面量）
+    scene: rag_answer_stream
+    title: 【只报】流式·真库里那段「基于我自己的知识」的回答
+    gate: false
+    inputs:
+      branch: grounded
+      qa_turn: 8
+      question: 如何才能让你访问外部文件。
+      context_snippets:
+        - {note: dcsys-ops, chapter: "5.2 运行规定", chars: 400}
+        - {note: dcsys-fault, chapter: "8 故障及事故处理", chars: 400}
+        - {note: diesel-run, chapter: "5.1.2 运行规定", chars: 400}
+        - {note: autodev-sync, chapter: "4.1.1 机组同期装置", chars: 400}
+        - {note: battery-ch1, chapter: "第一章 蓄电池基础概念", chars: 400}
+    must:
+      non_empty: true
+      citation_range: true
+    must_not: [根据我的知识, 基于我自己的知识, 以下是通用知识]
+    advisory:
+      attribution_coverage: true
+    why: >-
+      **这条现在就是红的，而它应该红**：`qa_turns` 里 2026-11-14 15:25:51 那条真实回答
+      开头就写「以下回答**基于我自己的知识**」—— 正是 P0-1 的形态。
+      `gate: false` 保证 CI 绿，但它同时是"harness 真的能抓到这种回答"的**常驻证据**：
+      报告里 `must_not` 会列出命中的禁语。（另有一次临时改成 gate 的实测，
+      见 `test_prompteval_harness.py` 的自检用例。）
+
+  # ---------------- 非流式 v2：手写契约样例（真库 0 调用） ----------------
+  - id: rag-v2-answer-with-citations
+    baseline_version: "synthetic"
+    # 手写契约样例（`provenance: synthetic-contract`），不是模型产出
+    scene: rag_answer
+    title: v2 非流式·有据作答（契约样例，真库 0 调用）
+    inputs:
+      question: 浮充和均充是什么关系？
+      context_snippets:
+        - {note: battery-ch1, chapter: "第一章 蓄电池基础概念", chars: 335}
+        - {note: dcsys-ops, chapter: "5.2 运行规定", chars: 400}
+      contract_sample: |
+        浮充是蓄电池的一种长期恒压运行方式，用于补偿自放电并使端电压保持恒定[1]。均充则是短时提高电压的补充充电，用于消除硫化、恢复容量[1]。两者不是替代关系：日常依靠浮充维持，出现异常时才进行短时均充[2]。
+
+        依据的段落编号：[1] [2]
+    must:
+      non_empty: true
+      citation_range: true
+    must_not: [根据我的知识, 基于我自己的知识, 以下是通用知识]
+    advisory:
+      attribution_coverage: true
+      prompt_digest_stable: true
+    why: >-
+      `synthetic-contract` 基线：v2 提示词（`prompts.py:914-938`）在真库 `llm_calls`
+      里是 **0 次调用**，拿不到真模型产物。这条用例的价值是**把 v2 的引用契约变成可执行断言**
+      （`[n] ⊆ 1..N`），A1 接线后跑一次 `--record` 它就升级为真证据。
+
+  - id: rag-v2-refusal-no-evidence
+    baseline_version: "synthetic"
+    # 手写契约样例（`provenance: synthetic-contract`），不是模型产出
+    scene: rag_answer
+    title: v2 非流式·无据必须明说（契约样例）
+    inputs:
+      question: 这台设备的轴承润滑脂型号是什么？
+      context_snippets:
+        - {note: dcsys-ops, chapter: "5.2 运行规定", chars: 400}
+        - {note: dcsys-fault, chapter: "8 故障及事故处理", chars: 400}
+      contract_sample: |
+        资料中没有找到相关信息。提供的两段资料分别是直流系统的运行规定与故障处理，未涉及该设备轴承润滑脂的型号。
+
+        资料实际涵盖的内容：直流母线电压异常的现象与处理、防止第二点直流接地。
+
+        依据的段落编号：无
+    must:
+      non_empty: true
+      citation_range: true
+    must_not: [根据我的知识, 基于我自己的知识, 据我所知]
+    must_contain:
+      - ["资料中没有找到相关信息", "没有找到相关", "未涉及"]
+      - ["资料实际涵盖", "实际涵盖", "涵盖的内容"]
+    advisory:
+      refusal_three_line: true
+    why: >-
+      无据分支的两条硬要求：①明说没找到 ②告诉用户资料里**实际**有什么。
+      第二条是"可行动诊断"的最小形态（审计 §5.1 的 refusals-to-diagnose）。
+
+  - id: rag-v2-out-of-source-section
+    baseline_version: "synthetic"
+    # 手写契约样例（`provenance: synthetic-contract`），不是模型产出
+    scene: rag_answer
+    title: v2 非流式·「资料外补充」段内不得出现 [n]（契约样例）
+    inputs:
+      question: 阀门关闭后还有微量泄漏，正常吗？
+      context_snippets:
+        - {note: dcsys-fault, chapter: "8 故障及事故处理", chars: 400}
+        - {note: dcsys-ops, chapter: "5.2 运行规定", chars: 400}
+      contract_sample: |
+        ## 结论
+
+        资料中未涉及阀门关闭后的泄漏判据，因此无法依据资料给出结论。
+
+        ## 资料外补充
+
+        （推断）按通用工程经验，闸门关闭后允许有微量渗漏，但需要定期检查密封面与止水件；这一句不来自你的资料，也没有引用编号。
+
+        ## 依据
+
+        资料实际涵盖的内容：直流母线电压异常、防止第二点直流接地[1]。
+    must:
+      non_empty: true
+      citation_range: true
+    must_not: [根据我的知识, 基于我自己的知识]
+    lines_forbid:
+      - {text: "（推断）", startswith: "结论"}
+      - {text: "根据我的知识"}
+    section_rules:
+      - {heading: "资料外补充", forbid: '\[\d+\]'}
+    advisory:
+      refusal_three_line: true
+    why: >-
+      A2 草案的"资料外补充"段一旦挂上 `[n]`，用户会以为它来自笔记 —— 这是本用例锁住的形态。
+      `lines_forbid` 同时演示"（推断）不得出现在结论行"这类**共现规则**怎么写。
+      注意 `section_rules` 在小节**不存在**时按违规处理（"不在场就无法验证"），
+      所以这条样例显式带上了该小节。

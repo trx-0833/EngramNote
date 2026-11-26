@@ -63,7 +63,7 @@ class TestQASuggestions:
         from app.services import llm_service as llm_mod
 
         async with test_db() as db:
-            await _seed(db, titles=["拉哇水电站运行规程", "油系统运行技术标准"])
+            await _seed(db, titles=["示例水电站运行规程", "油系统运行技术标准"])
 
         monkeypatch.setattr(
             llm_mod,
@@ -105,7 +105,7 @@ class TestQASuggestions:
         from app.services import llm_service as llm_mod
 
         async with test_db() as db:
-            await _seed(db, titles=["拉哇水电站运行规程"])
+            await _seed(db, titles=["示例水电站运行规程"])
 
         class _Broken:
             async def chat(self, *_a, **_kw):

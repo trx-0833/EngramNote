@@ -25,10 +25,10 @@
 
 from datetime import datetime
 from enum import Enum
-from typing import Optional
+from typing import Any, Dict, Optional
 
 from sqlalchemy import Enum as SAEnum
-from sqlalchemy import Index, Integer, String, Text
+from sqlalchemy import Index, Integer, JSON, String, Text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from .base import BaseModel, TZDateTime
@@ -48,6 +48,7 @@ class TaskStatus(str, Enum):
     - stale:     心跳超时判定为僵尸（worker 崩溃或任务被遗弃）
     - cancelled: 用户主动取消
     """
+
     pending = "pending"
     running = "running"
     succeeded = "succeeded"
@@ -61,8 +62,10 @@ ACTIVE_TASK_STATUSES = (TaskStatus.pending, TaskStatus.running)
 
 #: 终态集合（不可再变；写入前需确认）
 TERMINAL_TASK_STATUSES = (
-    TaskStatus.succeeded, TaskStatus.failed,
-    TaskStatus.stale, TaskStatus.cancelled,
+    TaskStatus.succeeded,
+    TaskStatus.failed,
+    TaskStatus.stale,
+    TaskStatus.cancelled,
 )
 
 
@@ -84,7 +87,9 @@ class TaskRun(BaseModel):
         error: 失败摘要（截断至 ERROR_MAX_LEN）
         heartbeat_at: 最近一次心跳时间（僵尸判定依据）
         started_at / finished_at: 起止时间
+        metadata_: 任务级账本（JSON；见 `understand_tasks.TASK_LEDGER_KEY`）
     """
+
     __tablename__ = "task_runs"
 
     task_id: Mapped[str] = mapped_column(String(155), nullable=False, unique=True, index=True)
@@ -93,7 +98,10 @@ class TaskRun(BaseModel):
     user_id: Mapped[Optional[str]] = mapped_column(String, index=True, nullable=True)
 
     status: Mapped[TaskStatus] = mapped_column(
-        SAEnum(TaskStatus), nullable=False, default=TaskStatus.pending, index=True,
+        SAEnum(TaskStatus),
+        nullable=False,
+        default=TaskStatus.pending,
+        index=True,
     )
     progress: Mapped[float] = mapped_column(nullable=False, default=0.0)
     stage: Mapped[str] = mapped_column(String(200), nullable=False, default="")
@@ -104,14 +112,37 @@ class TaskRun(BaseModel):
     error: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
 
     heartbeat_at: Mapped[Optional[datetime]] = mapped_column(
-        TZDateTime(timezone=True), nullable=True,
+        TZDateTime(timezone=True),
+        nullable=True,
     )
     started_at: Mapped[Optional[datetime]] = mapped_column(
-        TZDateTime(timezone=True), nullable=True,
+        TZDateTime(timezone=True),
+        nullable=True,
     )
     finished_at: Mapped[Optional[datetime]] = mapped_column(
-        TZDateTime(timezone=True), nullable=True,
+        TZDateTime(timezone=True),
+        nullable=True,
     )
+
+    #: 任务级账本（2026-11-23，AI 审计 §14.3 缺陷 3）
+    #:
+    #: ## 为什么加在这里（而不是新表）
+    #:
+    #: 出题任务的"填不满"此前只有逐行落点（`quiz_items.metadata.shortfall`），
+    #: 一个任务的 28 个批次只能靠 `(note_id, batch)` 从行上去重拼回来；而
+    #: `task_runs` 15 条出题任务全 `succeeded`、`error` 为空 —— 从任务表
+    #: 完全看不出任何"填不满"。加一张新表要连带服务层与 API，而这一列就是
+    #: "这个任务自己做了什么账"的天然位置。
+    #:
+    #: 形状见 `understand_tasks._build_task_ledger()`：**每批一条摘要**
+    #: （`plan_meta` + `shortfall` 按来源/维度/归因的计数 + 可量化缺口），
+    #: 不是逐题重复 —— 逐题原文仍在 `quiz_items.metadata` 里。
+    #:
+    #: ⚠️ 属性名用 `metadata_`（沿用本仓 `quiz_items.metadata_` 的写法）：
+    #: `metadata` 是 SQLAlchemy 声明式基类的保留属性（`Base.metadata`），
+    #: 直接叫 `metadata` 会把整张表的元数据对象覆盖掉。
+    #: 可空：本列引入之前的任务行保持 NULL = "没有账本"，不是"账本为空"。
+    metadata_: Mapped[Optional[Dict[str, Any]]] = mapped_column("metadata", JSON, nullable=True)
 
     __table_args__ = (
         # 僵尸扫描的查询形状：WHERE status IN (...) AND heartbeat_at < cutoff
@@ -121,7 +152,4 @@ class TaskRun(BaseModel):
     )
 
     def __repr__(self) -> str:  # pragma: no cover - 调试用
-        return (
-            f"<TaskRun {self.task_name}#{self.task_id[:8]} "
-            f"{self.status.value} {self.progress:.0%}>"
-        )
+        return f"<TaskRun {self.task_name}#{self.task_id[:8]} {self.status.value} {self.progress:.0%}>"

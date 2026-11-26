@@ -33,6 +33,7 @@ from .common import (
     get_sync_session as _get_clean_session,
     update_note_status as _update_note_status,
     get_note_status as _get_note_status,
+    stage_progress as _stage_progress,
     # 任务追踪（阶段 1′ 1.7）
     begin_task_run as _begin_task_run,
     mark_task_succeeded as _mark_task_succeeded,
@@ -46,6 +47,10 @@ from .loop import run_async as _run_async, task_loop as _task_loop
 from ..config import get_settings
 from ..models.note import Note, NoteStatus
 from ..services import user_settings_service, vault_path
+
+# 分块粒度戳的键名（2026-11-23 任务 A）：定义在 `chunk_service`（粒度概念的归属处），
+# 这里只引用，不另起常量 —— 两处常量就是两套口径的开始。
+from ..services.chunk_service import CHUNK_SIZE_METADATA_KEY
 
 settings = get_settings()
 logger = logging.getLogger(__name__)
@@ -86,7 +91,57 @@ def _clean_md_path_from_original(original_md_path: str) -> str:
     return vault_path.clean_object(prefix, base)
 
 
-async def _create_auto_clean_version(note_id: str, user_id: str, clean_md_path: str) -> None:
+async def resolve_note_chunk_size(db, note_id: str):
+    """判定这篇笔记这次该按多大切块（读**持久化**的粒度优先，无戳才用 settings）
+
+    ## 为什么需要这个函数（2026-11-23 任务 A）
+
+    `chunks` 是按粒度切出来的派生数据；向量又是按 `chunk.content` 算的。
+    于是"重新清洗时换了粒度"= 全文的 chunk 边界变了 = 已算好的向量**逐条作废**，
+    而症状是"问答变差"，不是任何报错。
+
+    库里的现实（2026-11-23 实测）：44 篇按 500、8 篇按 800（`max(char_count)`
+    可证；审计当天的快照是 26 篇 500）。改造前这里一律读
+    `settings.chunk_size=500`，所以那 8 篇**下一次重新清洗就静默退回
+    500**（审计实测：块 895→1016、已嵌入 642→529，净丢 113 条有效向量）。
+
+    ## 判据（顺序即优先级）
+
+    1. `notes.metadata_["chunk_size"]` 有合法值 ⇒ 用它（当初就是这么切的）；
+    2. 无戳，但本篇现存行里有 `char_count > settings.chunk_size`
+       ⇒ 当初的 limit 不可能是 settings（limit 是硬上限）⇒ 按更粗的一档走；
+    3. 都没有 ⇒ `settings.chunk_size`（新笔记/薄笔记/历史 500 笔记，
+       行为与改造前**逐字节一致**）。
+
+    判据本身在 `chunk_service.resolve_chunk_size`（唯一定义处）；这里只做
+    "取 metadata + 取 max(char_count)" 这两件要读库的事。
+
+    Args:
+        db: 已打开的会话（调用方负责事务边界）
+        note_id: 笔记 ID（不存在时按第 3 条处理，不抛异常）
+
+    Returns:
+        `chunk_service.ChunkSizeDecision`（粒度 + 依据 + 人读说明）
+    """
+    from ..services.chunk_service import note_max_char_count, resolve_chunk_size, stamped_chunk_size
+
+    note = await db.get(Note, note_id)
+    metadata_ = note.metadata_ if note is not None else None
+    # 有戳就不用再查聚合：省一次查询，也让"读了戳"这件事在日志里可分辨
+    observed = 0 if stamped_chunk_size(metadata_) is not None else await note_max_char_count(db, note_id)
+    return resolve_chunk_size(
+        metadata_,
+        default=settings.chunk_size,
+        max_existing_char_count=observed,
+    )
+
+
+async def _create_auto_clean_version(
+    note_id: str,
+    user_id: str,
+    clean_md_path: str,
+    producing_version: str,
+) -> None:
     """
     在清洗覆盖现有 clean.md 前，为旧内容创建 auto_clean 版本快照
 
@@ -97,6 +152,11 @@ async def _create_auto_clean_version(note_id: str, user_id: str, clean_md_path: 
         note_id: 笔记 ID
         user_id: 用户 ID
         clean_md_path: 即将被覆盖的 clean.md 存储路径
+        producing_version: **产出这份旧内容**的清洗规则版本（C2，2026-11-22）。
+            由 `cleaning_service.producing_rules_version(note.metadata_)` 得出：
+            有戳用戳、没戳即 v1。⚠️ 不要传"本次要跑的新版本" —— 差一格就会把
+            快照标成它并不是的版本，而 `auto_clean` 只留 10 个槽位，标错等于
+            回滚时选错。
     """
     from ..services.storage_service import get_object_bytes
     from ..services.version_service import version_service
@@ -123,12 +183,15 @@ async def _create_auto_clean_version(note_id: str, user_id: str, clean_md_path: 
                 content=old_content,
                 source=VersionSource.AUTO_CLEAN.value,
                 db=session,
+                # 戳的是**这份快照的内容**的产地，不是本次运行（C2）
+                clean_rules_version=producing_version,
+                change_summary=f"清洗覆盖前的快照（内容由规则 v{producing_version} 产出）",
             )
     except Exception as e:
         logger.warning(f"创建清洗版本快照失败，继续执行清洗主流程: note_id={note_id[:8]}, err={e}")
 
 
-async def _clean_document(note_id: str):
+async def _clean_document(note_id: str, task_id: str | None = None):
     """
     执行文档清洗的核心逻辑
 
@@ -150,12 +213,15 @@ async def _clean_document(note_id: str):
     start_time = time.monotonic()
     logger.info("文档清洗开始: note_id=%s", note_id)
 
-    # 检查笔记是否已被用户删除（状态为 failed 且 error_message 为 "用户手动删除"）
+    # 检查笔记是否已被删除/移入回收站（2026-11 审计 01-B2，pipeline-mechanism-plan #40）：
+    # 旧判据按字面文案「用户手动删除」匹配，而回收站实际写入的是
+    # 「用户移入回收站」——判据从未命中，回收站笔记的链路照跑不误。
+    # 现改看 trashed_at：回收站/已删笔记的任务入口一律短路。
     session_factory = _get_clean_session()
     async with session_factory() as session:
         note = await session.get(Note, note_id)
-        if not note or (note.status == NoteStatus.failed and note.error_message == "用户手动删除"):
-            logger.info(f"笔记 {note_id} 已被用户删除，跳过清洗任务")
+        if not note or note.trashed_at is not None:
+            logger.info(f"笔记 {note_id} 已在回收站或已删除，跳过清洗任务")
             return
     from ..services.storage_service import (
         get_object_bytes,
@@ -164,9 +230,11 @@ async def _clean_document(note_id: str):
     )
     from ..services.cleaning_service import (
         clean_rules,
+        current_rules_version,
         find_duplicates_by_embedding,
         find_duplicates_lightweight,
         generate_clean_copy,
+        producing_rules_version,
     )
     from ..services.markdown_segmenter import segment_with_offsets, to_retrieval_chunks
     from ..services.embedding_service import (
@@ -186,7 +254,26 @@ async def _clean_document(note_id: str):
             return
         original_md_path = note.original_md_path
         user_id = note.user_id
+        # 这篇**当前** clean.md 是哪套规则产的（C2，2026-11-22）：
+        # 本次覆盖前给它打快照时用的就是它；本次产物的版本是 current_rules_version()。
+        producing_version = producing_rules_version(note.metadata_)
         clean_prefs = await user_settings_service.get_effective_settings(session, user_id) if user_id else {}
+        # 分块粒度（2026-11-23 任务 A）：**戳优先**，无戳才用 settings。
+        #
+        # 为什么必须在清洗**一开始**就定下来：`chunks` 是派生数据，重建时按多大切
+        # 决定这一篇的向量还能不能用。库里 8 篇当初是 800，原先这里一律走
+        # `settings.chunk_size=500` ⇒ 任何一次重新清洗都会把它们悄悄改成 500，
+        # 已算好的向量因内容逐字节不同全部作废（审计实测：块 895→1016、
+        # 已嵌入 642→529，净丢 113 条），而且**不报错**。
+        chunk_decision = await resolve_note_chunk_size(session, note_id)
+        logger.info(
+            "分块粒度: note_id=%s size=%d 依据=%s（%s；settings=%d）",
+            note_id,
+            chunk_decision.size,
+            chunk_decision.basis,
+            chunk_decision.detail,
+            settings.chunk_size,
+        )
 
     if not original_md_path:
         await _update_note_status(
@@ -239,7 +326,7 @@ async def _clean_document(note_id: str):
         # 文本太短无法分块，直接保存清洗结果
         clean_md_path = _clean_md_path_from_original(original_md_path)
         # 覆盖前为旧 clean.md 创建版本快照（首次清洗时跳过）
-        await _create_auto_clean_version(note_id, user_id, clean_md_path)
+        await _create_auto_clean_version(note_id, user_id, clean_md_path, producing_version)
         upload_bytes(
             settings.minio_bucket_markdown,
             clean_md_path,
@@ -255,6 +342,11 @@ async def _clean_document(note_id: str):
                 "duplicate_blocks": 0,
                 "total_chunks": 0,
                 "dedup_mode": "none",
+                # 这篇产物由哪套规则产出（C2）：下次清洗据此给快照打戳
+                "clean_rules_version": current_rules_version(),
+                # 分块粒度戳（任务 A）：即便这次切不出任何块，也把"这篇的粒度"记下来 ——
+                # 否则下次真的切出块时会退回 settings，正是要修的那个 bug。
+                CHUNK_SIZE_METADATA_KEY: chunk_decision.size,
             },
         )
         return
@@ -268,12 +360,40 @@ async def _clean_document(note_id: str):
     # 失败时降级为无模型文本去重（dedup_mode=lightweight），保证清洗不整体失败
     embeddings = None
     embedding_model_name = None
+    # 顺手落库的素材（2026-11 审计 04-U05/W01）：内容 → 向量。
+    # 模型已在内存、文本已编码，不带走等于等 Beat backfill 每 30 分钟把同样的
+    # 文本重编一遍（每 chunk 编码成本 ×2、上传后语义检索空窗最长 30 分钟）。
+    vectors_by_content: dict | None = None
     dedup_mode = "embedding"
     try:
         embedding_service = EmbeddingService()
         texts = [chunk["content"] for chunk in chunks]
-        embeddings = embedding_service.encode(texts)
+        # 2026-11 审计 01-M8：分批编码（64/批），每批之间上报真实进度并刷新
+        # 心跳。编码是清洗的长阶段（约 0.37s/条），一次性整段调用时大文档会
+        # 落进心跳 900s 的误杀窗口、用户也看不出"在跑还是卡死"。分批不改变
+        # 总 forward 次数（service 内部本就按 embedding_batch_size 批量前向）。
+        _EMBED_REPORT_BATCH = 64
+        embeddings: list = []
+        for _off in range(0, len(texts), _EMBED_REPORT_BATCH):
+            embeddings.extend(embedding_service.encode(texts[_off : _off + _EMBED_REPORT_BATCH]))
+            if task_id:
+                _done = min(_off + _EMBED_REPORT_BATCH, len(texts))
+                await _report_progress(
+                    task_id,
+                    _stage_progress(0.2, 0.55, _done, len(texts)),
+                    f"正在生成嵌入向量（{_done}/{len(texts)}）",
+                )
         embedding_model_name = embedding_service.loaded_model_name
+        # 降级模型不算数（与 backfill 的拒写护栏同口径）：混杂维度比
+        # "暂时没有向量"更难收拾。
+        if embeddings and embedding_model_name == settings.embedding_model:
+            vectors_by_content = {
+                # strict=False：编码返回长度异常时截断容忍——内容寻址本身就
+                # 防错配，这里不把畸形结果升级成清洗失败
+                text: vec
+                for text, vec in zip(texts, embeddings, strict=False)
+                if text and vec
+            }
     except Exception as e:
         dedup_mode = "lightweight"
         logger.error(
@@ -396,7 +516,7 @@ async def _clean_document(note_id: str):
     # 9. 上传清洗副本到对象存储
     clean_md_path = _clean_md_path_from_original(original_md_path)
     # 覆盖前为旧 clean.md 创建版本快照（首次清洗时跳过）
-    await _create_auto_clean_version(note_id, user_id, clean_md_path)
+    await _create_auto_clean_version(note_id, user_id, clean_md_path, producing_version)
     upload_bytes(
         settings.minio_bucket_markdown,
         clean_md_path,
@@ -433,6 +553,14 @@ async def _clean_document(note_id: str):
         "total_chunks": len(chunks),
         "dedup_mode": dedup_mode,
         "duplicates_detail": duplicates_detail,
+        # 这篇产物由哪套规则产出（C2，2026-11-22）：下次清洗据此给 auto_clean
+        # 快照打戳（`version_service` 的 10 个槽位因此可分辨"旧规则的干净"
+        # 与"新规则的干净"）。也供 C3 的重跑脚本判断"这篇是否已经重跑过"。
+        "clean_rules_version": current_rules_version(),
+        # 分块粒度戳（任务 A）：**这篇是按多大切的**。下次重新清洗读它，
+        # 而不是读 `settings.chunk_size` —— 否则 8 篇 800 的笔记会被悄悄改成 500，
+        # 已算好的向量因内容逐字节不同全部作废（且不报错）。
+        CHUNK_SIZE_METADATA_KEY: chunk_decision.size,
     }
     # 记录实际使用的嵌入模型（降级时为用户识别去重质量提供依据）
     if embedding_model_name:
@@ -483,6 +611,10 @@ async def _clean_document(note_id: str):
         user_id=user_id,
         clean_md_path=clean_md_path,
         original_md_path=original_md_path,
+        vectors_by_content=vectors_by_content,
+        embedding_model=embedding_model_name,
+        # 粒度：用**这篇**判定出来的那个（戳优先），不是全局 settings
+        chunk_size=chunk_decision.size,
     )
     if not _index_ok:
         await _mark_index_failure(note_id, _index_err)
@@ -499,14 +631,80 @@ async def _clean_document(note_id: str):
 _INDEX_RETRY_DELAYS = (0.5, 1.0, 2.0)
 
 
+async def _persist_fresh_embeddings(
+    db,
+    *,
+    note_id: str,
+    user_id: str,
+    vectors_by_content: dict,
+    model_name: str | None,
+) -> int:
+    """把清洗阶段已算好的向量写进刚重建的 chunk 行（2026-11 审计 04-U05/W01）
+
+    按**内容寻址**：只写内容与编码时完全一致的行；去重/分块边界导致的
+    出入自动放弃该条，退回 Beat backfill 兜底 —— 绝不把向量张冠李戴。
+
+    降级拒写（与 embedding_tasks.backfill 的护栏同口径）：模型名与配置
+    不符时一条都不写 —— 混杂维度比"暂时没有向量"更难收拾。
+
+    Returns:
+        本次写入的行数（0 = 无可写或拒写）
+    """
+    from sqlalchemy import update
+
+    from ..models.chunk import Chunk, pack_vector
+
+    if not model_name or model_name != settings.embedding_model:
+        return 0
+
+    rows = (
+        await db.execute(
+            select(Chunk.id, Chunk.content).where(
+                Chunk.note_id == note_id,
+                Chunk.user_id == user_id,
+                Chunk.has_embedding.is_(False),
+            )
+        )
+    ).all()
+
+    updated = 0
+    for chunk_id, content in rows:
+        vec = vectors_by_content.get(content or "")
+        if not vec:
+            continue
+        await db.execute(
+            update(Chunk)
+            .where(Chunk.id == chunk_id)
+            .values(
+                embedding=pack_vector(vec),
+                embedding_model=model_name,
+                embedding_dim=len(vec),
+                has_embedding=True,
+            )
+        )
+        updated += 1
+    if updated:
+        await db.commit()
+    return updated
+
+
 async def _rebuild_chunk_index_with_retry(
     *,
     note_id: str,
     user_id: str,
     clean_md_path: str,
     original_md_path: str,
+    vectors_by_content: dict | None = None,
+    embedding_model: str | None = None,
+    chunk_size: int | None = None,
 ) -> tuple[bool, str]:
     """重建 chunk 索引，失败时有界重试
+
+    Args:
+        chunk_size: 这篇笔记的切块粒度。**None 时自己按"戳优先"再判一次**
+            （2026-11-23 任务 A）—— 保留 `None` 这个口子是为了让"不传粒度"的
+            调用方（旧用例、将来的巡检脚本）也**不可能**悄悄退回 settings：
+            判据在 `resolve_note_chunk_size` 里，默认值是"读戳"，不是 500。
 
     Returns:
         (是否成功, 失败原因)。成功时原因是空串。
@@ -514,6 +712,19 @@ async def _rebuild_chunk_index_with_retry(
     import asyncio
 
     from ..services.chunk_service import index_note_from_storage
+
+    if chunk_size is None:
+        session_factory = _get_clean_session()
+        async with session_factory() as probe_db:
+            decision = await resolve_note_chunk_size(probe_db, note_id)
+        chunk_size = decision.size
+        logger.info(
+            "分块粒度（重建时自判）: note_id=%s size=%d 依据=%s（%s）",
+            note_id,
+            chunk_size,
+            decision.basis,
+            decision.detail,
+        )
 
     last_err = ""
     for attempt, delay in enumerate((*_INDEX_RETRY_DELAYS, None), start=1):
@@ -526,9 +737,33 @@ async def _rebuild_chunk_index_with_retry(
                     user_id=user_id,
                     clean_md_path=clean_md_path,
                     original_md_path=original_md_path,
-                    chunk_size=settings.chunk_size,
+                    chunk_size=chunk_size,
                 )
                 await chunk_db.commit()
+                # 顺手落库（2026-11 审计 04-U05）：索引刚建好、行都是新的，
+                # 把清洗阶段已算好的向量按内容寻址写进去 —— 内容完全一致才写，
+                # 去重/边界导致的分块出入自动放弃该条（退回 backfill 兜底）。
+                if vectors_by_content:
+                    try:
+                        embedded_now = await _persist_fresh_embeddings(
+                            chunk_db,
+                            note_id=note_id,
+                            user_id=user_id,
+                            vectors_by_content=vectors_by_content,
+                            model_name=embedding_model,
+                        )
+                        if embedded_now:
+                            logger.info(
+                                "清洗向量顺手落库: note_id=%s, embedded=%d（backfill 只剩补历史）",
+                                note_id,
+                                embedded_now,
+                            )
+                    except Exception as exc:  # noqa: BLE001 - 落库失败不毁索引成果
+                        logger.warning(
+                            "清洗向量顺手落库失败（退回 Beat backfill 兜底）: note_id=%s, %s",
+                            note_id,
+                            exc,
+                        )
             logger.info("chunk 索引已重建: note_id=%s, chunks=%d（第 %d 次尝试）", note_id, n_chunks, attempt)
             return True, ""
         except Exception as exc:  # noqa: BLE001 - 失败要记下来，不能让清洗任务挂
@@ -627,9 +862,18 @@ def clean_document_task(self, note_id: str):
                 pass
 
             _run_async(_report_progress(task_id, 0.1, "正在清洗文本"))
-            _run_async(_clean_document(note_id))
+            _run_async(_clean_document(note_id, task_id=task_id))
             _run_async(_report_progress(task_id, 0.95, "清洗完成"))
-            _mark_task_succeeded(self)
+            # 收尾口径（2026-11 审计 01-M3/06-M5）：内层失败只置 cleaning_failed 后
+            # return，外层此前无条件标成功 → /ready 失败数恒低估。按笔记终态分流。
+            try:
+                final_status = _run_async(_get_note_status(note_id))
+            except Exception:
+                final_status = None
+            if final_status == NoteStatus.cleaning_failed:
+                _mark_task_failed(self, "清洗失败：笔记终态为 cleaning_failed（详见笔记状态说明）")
+            else:
+                _mark_task_succeeded(self)
         except Exception as exc:
             logger.error(f"清洗任务异常 (note_id={note_id}): {exc}", exc_info=True)
 

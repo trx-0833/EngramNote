@@ -2,8 +2,17 @@
  * @file 今日学习页面
  * @description 整合待复习题目、今日学习报告和薄弱点的入口页面。
  * 用户可以在此查看今日学习任务、开始答题、查看进度。
+ *
+ * ## 取数（迁移 5.2 / C7，2026-11-20）
+ *
+ * 改动前是 `loadData()`（四个接口 `Promise.all` + 计数失败）+ 六个本地数据
+ * 状态。现在是一条聚合 query（与 Dashboard 同一形态）：失败计数进数据形状
+ * （`failures === 4` ⇒ 全页错误，审计 05-M5 的判据原样保留）。
+ * `startReview` 仍是按钮触发的会话流（题目 + 配额在点「开始复习」时才取），
+ * 走 `getDueQuizzes` 后灌进 `useQuizSession` —— 它不是页面加载取数。
  */
 import { useEffect, useRef, useState, useCallback } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate } from 'react-router-dom';
 import {
   getDueQuizzes,
@@ -52,22 +61,103 @@ function errorCodeOf(e: unknown): string | null {
   return typeof code === 'string' && code ? code : null;
 }
 
+/**
+ * 今日学习聚合查询的 key（迁移 5.2 / C7）
+ *
+ * 导出成常量：将来"写操作后要失效今日学习"时引用的就是它，
+ * 字面量写两遍迟早不一致，而那种不一致**不会报错**。
+ */
+export const TODAY_LEARN_QUERY_KEY = ['todayLearn'] as const;
+
+/** `loadTodayData` 的返回形状（也用来给 `useQuery` 推类型） */
+interface TodayLearnData {
+  stats: ReviewStats | null;
+  dailyReport: DailyReport | null;
+  weakPoints: WeakPoint[];
+  dailyPlan: DailyPlanResponse | null;
+  /** 失败的接口个数（=== 4 时页面显示全页错误） */
+  failures: number;
+}
+
+/**
+ * 今日学习聚合取数（迁移 5.2 / C7，2026-11-20）
+ *
+ * 2026-11 审计 05-M5：四连 `.catch(() => null)` 让外层 catch 不可达——
+ * 全部接口挂掉时页面照常渲染空壳、无任何提示（对比 Dashboard 的
+ * 部分失败提示条）。改为计数失败：全失败给出可见错误；部分失败
+ * 沿用已得数据（各分区的空态自会兜底），不打扰用户。
+ * 迁移时判据与 `wrap` **逐字保留**，只是从组件里的 `loadData` 搬进
+ * queryFn ——「全失败」由数据形状（`failures === 4`）承载，不走 throw，
+ * 这样部分失败时已得数据仍能渲染。
+ */
+async function loadTodayData(): Promise<TodayLearnData> {
+  let failures = 0;
+  const wrap = <T,>(p: Promise<T>): Promise<T | null> =>
+    p.catch(() => {
+      failures += 1;
+      return null;
+    });
+  const [statsData, reportRes, weakRes, planRes] = await Promise.all([
+    wrap(getReviewStats()),
+    wrap(getDailyReport()),
+    wrap(getWeakPoints(5)),
+    wrap(getDailyPlan()),
+  ]);
+  return {
+    stats: statsData,
+    dailyReport: reportRes,
+    weakPoints: weakRes?.items ?? [],
+    dailyPlan: planRes,
+    failures,
+  };
+}
+
 export default function TodayLearn() {
   const { t } = useTranslation();
   const { cardTypeLabels } = useLabels();
   const navigate = useNavigate();
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
-  const [stats, setStats] = useState<ReviewStats | null>(null);
-  const [dailyReport, setDailyReport] = useState<DailyReport | null>(null);
-  const [weakPoints, setWeakPoints] = useState<WeakPoint[]>([]);
-  /** 今日每日推荐任务 */
-  const [dailyPlan, setDailyPlan] = useState<DailyPlanResponse | null>(null);
+  const queryClient = useQueryClient();
+
+  /**
+   * 今日学习聚合取数（迁移 5.2 / C7，2026-11-20）
+   *
+   * 改动前是 `loadData()` + 六个本地数据状态（stats / dailyReport /
+   * weakPoints / dailyPlan / loading / error）。现在数据全在 `data` 里，
+   * **本地数据状态一个不留**（计划 §4 风险栏："页面里既留旧 state 又用 query"）。
+   */
+  const {
+    data,
+    isLoading: loading,
+    refetch,
+  } = useQuery({
+    queryKey: TODAY_LEARN_QUERY_KEY,
+    queryFn: loadTodayData,
+  });
+
+  // 每一项都给默认值：`data` 在首次加载完成前是 `undefined`
+  const stats = data?.stats ?? null;
+  const dailyReport = data?.dailyReport ?? null;
+  const weakPoints = data?.weakPoints ?? [];
+  const dailyPlan = data?.dailyPlan ?? null;
+
+  /**
+   * 会话/操作错误（提交失败、出题失败、自评失败）—— **本地状态**。
+   *
+   * ⚠️ 它与"取数失败"是两类错误：取数失败由 query 的数据形状承载
+   * （`failures === 4`，见 `loadTodayData`）；操作错误只发生在用户交互里，
+   * query 看不到它们。两类拼在同一个 `error` 里展示（口径与改动前一致）。
+   */
+  const [actionError, setActionError] = useState('');
+  /** 全部四个接口都失败 ⇒ 可见错误（审计 05-M5 的判据，由数据形状承载） */
+  const allLoadFailed = !!data && data.failures === 4;
+  const error = actionError || (allLoadFailed ? t('todayLearn.loadFailed') : '');
+
   /**
    * 今日剩余可结算数 / 每日上限
    *
    * ⚠️ 来源是 `startReview()` 拿到的 `/review/due` 的 `remaining_quota`，
    * **不是**从 `stats.today_done` 自己减 —— 两次请求之间用户可能刚提交过一道。
+   * 它们是「开始复习」这一按钮触发的会话流输入，不进聚合 query。
    */
   const [remainingQuota, setRemainingQuota] = useState(0);
   const [dailyLimit, setDailyLimit] = useState(10);
@@ -89,14 +179,25 @@ export default function TodayLearn() {
     [],
   );
 
-  /** 刷新复习统计（今日已完成数变了） */
+  /**
+   * 刷新复习统计（今日已完成数变了）
+   *
+   * ⚠️ 刻意不是 `invalidateQueries(TODAY_LEARN_QUERY_KEY)`：聚合 queryFn 会把
+   * 日报/薄弱点/每日计划**一起重拉**，而改动前每次提交只多发**一条**
+   * `/review/stats`。保持"每次提交一条 stats"的请求形状不变 —— 只把新
+   * 统计写回聚合缓存的那一格里（`setQueryData`）。
+   */
   const refreshStats = useCallback(() => {
     void getReviewStats()
-      .then(setStats)
+      .then((statsData) => {
+        queryClient.setQueryData<TodayLearnData>(TODAY_LEARN_QUERY_KEY, (prev) =>
+          prev ? { ...prev, stats: statsData } : prev,
+        );
+      })
       .catch(() => {
         /* 统计刷新失败不影响答题 */
       });
-  }, []);
+  }, [queryClient]);
 
   /**
    * 提交失败：按后端**错误码**分流，不匹配中文文案（阶段 0.11 / F-19）
@@ -116,7 +217,7 @@ export default function TodayLearn() {
         refreshStats();
         setCompletedRef.current?.(true);
       } else {
-        setError(e instanceof Error ? e.message : t('todayLearn.submitFailed'));
+        setActionError(e instanceof Error ? e.message : t('todayLearn.submitFailed'));
       }
     },
     [refreshStats, t],
@@ -129,7 +230,7 @@ export default function TodayLearn() {
     onSubmitted: refreshStats,
     onRated: refreshStats,
     // 本页把自评失败也写进页面级错误（`Review` 只弹 toast）
-    onRateError: (message) => setError(message),
+    onRateError: (message) => setActionError(message),
     onSubmitError,
   });
   const {
@@ -162,32 +263,6 @@ export default function TodayLearn() {
     setCompletedRef.current = setCompleted;
   }, [setCompleted]);
 
-  useEffect(() => {
-    loadData();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
-  async function loadData() {
-    setLoading(true);
-    setError('');
-    try {
-      const [statsData, reportRes, weakRes, planRes] = await Promise.all([
-        getReviewStats().catch(() => null),
-        getDailyReport().catch(() => null),
-        getWeakPoints(5).catch(() => null),
-        getDailyPlan().catch(() => null),
-      ]);
-      if (statsData) setStats(statsData);
-      if (reportRes) setDailyReport(reportRes);
-      if (weakRes) setWeakPoints(weakRes.items);
-      if (planRes) setDailyPlan(planRes);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : t('todayLearn.loadFailed'));
-    } finally {
-      setLoading(false);
-    }
-  }
-
   async function startReview() {
     try {
       const dueData = await getDueQuizzes(50);
@@ -201,7 +276,7 @@ export default function TodayLearn() {
       if (dueData.items.length === 0) return;
       replaceAll(dueData.items);
     } catch (err) {
-      setError(err instanceof Error ? err.message : t('todayLearn.loadQuestionsFailed'));
+      setActionError(err instanceof Error ? err.message : t('todayLearn.loadQuestionsFailed'));
     }
   }
 
@@ -236,7 +311,7 @@ export default function TodayLearn() {
   if (loading) return <LoadingSpinner text={t('todayLearn.loading')} />;
 
   // --- 错误 ---
-  if (error && !stats) return <ErrorDisplay message={error} onRetry={loadData} />;
+  if (error && !stats) return <ErrorDisplay message={error} onRetry={() => void refetch()} />;
 
   // --- 答题完成 ---
   if (completed) {
@@ -365,7 +440,7 @@ export default function TodayLearn() {
       {/* 页面标题（批次 C1：统一进 <PageHeader>，字号本就 1.5rem） */}
       <PageHeader title={t('todayLearn.title')} />
 
-      {error && <ErrorDisplay message={error} onRetry={loadData} />}
+      {error && <ErrorDisplay message={error} onRetry={() => void refetch()} />}
 
       {/* 每日推荐任务（位于页面顶部，按类别分组展示） */}
       {dailyPlan && dailyPlan.total_count > 0 && (

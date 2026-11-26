@@ -1,15 +1,14 @@
 # EngramNote 自定义 SAST 规则
 #
-# ⚠️ 当前【未启用】。semgrep 未安装，且 .github/workflows/ci.yml 中无任何 semgrep 引用。
+# ✅ 2026-11-20（C10）已启用：semgrep 1.186.0，安装在 mineru_env。
+#   全量基线：4 条规则 / 180 个文件 / **0 findings**（9 处已知安全场景已加 # nosemgrep 行内标注）。
 #
-# 启用：
-#   pip install semgrep
-#   cd backend && semgrep --config ..\.semgrep.yml app
+# 运行方式：
+#   cd backend
+#   <CONDA_ENV>\Scripts\semgrep.exe --config ..\.semgrep.yml app
 #
-# 接入 CI 的要求（阶段三）：
-#   1) 先 continue-on-error: true 跑两周
-#   2) 确认命中量可解释（每条要么修，要么加 # nosemgrep 并写理由）
-#   3) 再转阻断，且只阻断 ERROR 级
+# 接入状态：lefthook pre-commit 的 sast job（暂 continue-on-error，
+# 跑两周确认无误报后再转阻断——见 .semgrep.yml 原始建议）。
 #
 # 规则设计原则：
 #   只写"这个项目真的会犯"的错。通用规则集（p/security-audit）留给 CI 的 --config 参数，

@@ -2,57 +2,46 @@ from __future__ import annotations
 
 import logging
 import os
-import re
 import threading
 from pathlib import Path
 from typing import List, Optional
 
 import numpy as np
 import torch
-from openai import OpenAI
 from qwen_asr import Qwen3ASRModel
 
 from .models import SAMPLE_RATE
+from .post_process import has_punctuation  # noqa: F401  re-export：历史调用方从这里取
 
 logger = logging.getLogger(__name__)
 
-PUNCTUATION_PROMPT = (
-    "请为以下文本添加合适的标点符号并分段。"
-    "只输出添加标点后的文本，不要添加任何解释或额外内容。\n\n"
-)
-
-TITLE_GENERATION_PROMPT = (
-    "请根据以下转录文本内容，生成一个简短的标题（不超过20个字）。"
-    "只输出标题文本，不要添加引号或其他标记。\n\n"
-)
-
-# --- OpenAI client cache ---
-_client_cache: dict[str, OpenAI] = {}
-_client_lock = threading.Lock()
-
-
-def _get_openai_client(api_key: str, base_url: str) -> OpenAI:
-    cache_key = f"{api_key}:{base_url}"
-    if cache_key not in _client_cache:
-        with _client_lock:
-            if cache_key not in _client_cache:
-                # 与 services/llm/client.py 同样的网关约束：OpenCode 要求
-                # x-opencode-session 头，缺失即 400 MissingSessionID。
-                # 这里走 openai SDK，用 default_headers 附加（标点恢复 / 标题生成都依赖）。
-                from ..llm.client import build_llm_headers
-
-                _client_cache[cache_key] = OpenAI(
-                    api_key=api_key,
-                    base_url=base_url,
-                    default_headers=build_llm_headers(api_key, base_url),
-                )
-    return _client_cache[cache_key]
+# ---------------------------------------------------------------------------
+# 2026-11-22（D5）：本文件**不再**有任何直接调 LLM SDK 的代码
+# ---------------------------------------------------------------------------
+#
+# 搬走了两样东西（去向都是明确的，别再搬回来）：
+#
+# 1. **两段提示词**（原 `PUNCTUATION_PROMPT` / `TITLE_GENERATION_PROMPT`）→
+#    `app/services/llm/prompts.py` 的 `ASR_PUNCTUATION_SYSTEM_PROMPT` /
+#    `ASR_TITLE_SYSTEM_PROMPT`（+ 英文版），并登记进 `PROMPT_VERSIONS`。
+# 2. **两个调用函数**（原 `restore_punctuation` / `generate_title`）→
+#    `app/services/asr/post_process.py`，改走 `LLMService.chat(scene=...)`。
+#
+# 为什么必须搬：原来这里是全仓**唯一**绕过网关的 LLM 投递点
+# （`from openai import OpenAI` + `client.chat.completions.create`）⇒ 记账、配额、
+# 缓存、按 scene 归因、版本报表**五项全都看不见它**（审计 §3.2 P1-11）。
+# `tests/test_llm_gateway.py::TestSingleEntryPoint` 从 D5 起不再给它豁免 ——
+# 本文件重新出现 `from openai import` / `chat.completions.create` 会当场变红。
+#
+# ⚠️ 转写（`Qwen3ASRModel`）留在这里：它是**本地**模型推理，不出网、不计 token、
+# 不花钱，因此不属于"对模型说了什么"，也不该进账本。
 
 
 def _get_model_path() -> str:
     """获取 ASR 模型路径，优先从 EngramNote 配置读取。"""
     try:
         from ...config import get_settings
+
         settings = get_settings()
         if settings.asr_model_path:
             return settings.asr_model_path
@@ -205,43 +194,9 @@ def _find_overlap(text_a: str, text_b: str, min_len: int = 4) -> str:
     return best
 
 
-def restore_punctuation(raw_text: str, api_key: str, base_url: str, model: str) -> str:
-    if not raw_text.strip():
-        return raw_text
-
-    client = _get_openai_client(api_key, base_url)
-    response = client.chat.completions.create(
-        model=model,
-        messages=[
-            {"role": "system", "content": PUNCTUATION_PROMPT},
-            {"role": "user", "content": raw_text},
-        ],
-        temperature=0.1,
-        max_tokens=4096,
-    )
-    return response.choices[0].message.content.strip()
-
-
-def generate_title(transcribed_text: str, api_key: str, base_url: str, model: str) -> str:
-    snippet = transcribed_text[:200]
-    if not snippet.strip():
-        return "未命名"
-
-    client = _get_openai_client(api_key, base_url)
-    response = client.chat.completions.create(
-        model=model,
-        messages=[
-            {"role": "system", "content": TITLE_GENERATION_PROMPT},
-            {"role": "user", "content": snippet},
-        ],
-        temperature=0.3,
-        max_tokens=50,
-    )
-    title = response.choices[0].message.content.strip()
-    title = re.sub(r'^["""\']+|["""\']+$', "", title)
-    return title if title else "未命名"
-
-
-def has_punctuation(text: str) -> bool:
-    punctuation_pattern = r'[。，！？；：、,.!?]'
-    return bool(re.search(punctuation_pattern, text))
+# 2026-11-22（D5）：`restore_punctuation` / `generate_title` / `has_punctuation`
+# 已搬到 `post_process.py`（前者改走网关，后两者原样保留）。
+# 这里**刻意不留兼容别名**：留一个 `from .post_process import restore_punctuation`
+# 会让"还有人在用旧入口"看起来成立，而唯一的调用方（`converter.py`）已经改完。
+# `has_punctuation` 例外 —— 它被本文件的历史使用者（测试/脚本）从 `asr_engine` 取，
+# 且是纯函数，所以文件顶部 re-export 了它。

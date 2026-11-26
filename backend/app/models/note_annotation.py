@@ -43,14 +43,13 @@ class NoteAnnotation(BaseModel):
         created_at: 创建时间（继承自 BaseModel）
         updated_at: 更新时间（继承自 BaseModel）
     """
+
     __tablename__ = "note_annotations"
 
     # 所属用户，建立索引加速按用户查询
-    user_id: Mapped[str] = mapped_column(String, ForeignKey("users.id"), nullable=False, index=True)
+    user_id: Mapped[str] = mapped_column(String, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
     # 所属笔记，外键关联 notes 表，删除时级联
-    note_id: Mapped[str] = mapped_column(
-        String, ForeignKey("notes.id", ondelete="CASCADE"), nullable=False, index=True
-    )
+    note_id: Mapped[str] = mapped_column(String, ForeignKey("notes.id", ondelete="CASCADE"), nullable=False, index=True)
     # 视图模式：original（原文）/ clean（清洗版）
     view_mode: Mapped[str] = mapped_column(String(20), nullable=False)
     # 标注类型：highlight（高亮）/ underline（下划线）

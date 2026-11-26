@@ -74,7 +74,7 @@ class QASession(BaseModel):
 
     __tablename__ = "qa_sessions"
 
-    user_id: Mapped[str] = mapped_column(String, ForeignKey("users.id"), nullable=False, index=True)
+    user_id: Mapped[str] = mapped_column(String, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
     surface: Mapped[str] = mapped_column(String(16), nullable=False, default=SURFACE_GLOBAL)
     # 不设外键：笔记删除后历史应保留（见类 docstring）
     note_id: Mapped[Optional[str]] = mapped_column(String, nullable=True, index=True)
@@ -126,7 +126,7 @@ class QATurn(BaseModel):
     session_id: Mapped[str] = mapped_column(
         String, ForeignKey("qa_sessions.id", ondelete="CASCADE"), nullable=False, index=True
     )
-    user_id: Mapped[str] = mapped_column(String, ForeignKey("users.id"), nullable=False, index=True)
+    user_id: Mapped[str] = mapped_column(String, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
     question: Mapped[str] = mapped_column(Text, nullable=False)
     answer: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     status: Mapped[str] = mapped_column(String(16), nullable=False, default=TURN_STATUS_OK)
@@ -137,6 +137,28 @@ class QATurn(BaseModel):
     retrieval_status: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
     retrieval_query: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     sources_json: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+
+    #: A2（2026-11-22）：本轮答案的**引用审计**（JSON 文本）。
+    #:
+    #: 形状（键与 `services/citation_contract.CitationAudit.as_dict()` 一致，
+    #: A-04 整改后又多了三块 —— 见 `api/qa_stream.py` 模块文档的那张表）：
+    #: `{"coverage": 0.33, "invalid_refs": [9], "cited_count": 2, "source_count": 5,
+    #:   "sentence_count": 12, "answer_grounded": false,
+    #:   "out_of_source_present": false, "out_of_source_stripped": false, "stripped_chars": 0,
+    #:   "quotes": {"total": 2, "passed": 1, "failed": 1, "degraded": 0, "too_long": 0, "failures": []},
+    #:   "format": {"ok": true, "applied": [...], "violations": {}}}`
+    #:
+    #: ## 为什么必须落库
+    #:
+    #: 改造前这套判据只活在前端内存里（`QA.tsx:107-130` 的 `citationAudit`）：
+    #: 一刷新就没了，于是"这轮到底有没有引用"永远只能靠人工看界面。
+    #: 落库之后才能回答两个此前无法回答的问题：①「换完提示词之后覆盖率分布变成什么样」
+    #: （`docs/ai-audit-2026-11.md` §1.4 第 3 条把"看真实分布"列为定阈值的前提）；
+    #: ②「哪一轮真的没标来源」。
+    #:
+    #: 可空、旧行不回填（NULL = 本列引入之前的轮次，无从判定 —— 与 `prompt_version`
+    #: 不回填同一条原则）。
+    citation_audit: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
 
     #: B2：用户对**这一轮**的反馈（`'up'` / `'down'` / NULL）
     #:

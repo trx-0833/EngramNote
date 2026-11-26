@@ -19,6 +19,11 @@
 - 版本上限按来源区分：USER_EDIT 保留 50 个，AUTO_CLEAN 保留 10 个
 - 恢复操作先为当前内容创建快照（USER_EDIT），再用目标版本覆盖当前文件
 - 数据库与对象存储操作相互独立，存储删除失败不影响记录删除
+- **`source=auto_clean` 的快照带清洗规则版本戳**（C2，2026-11-22）：这一列
+  记录"**这份快照的内容**是哪套清洗规则产出的"。没有它，10 个 auto_clean
+  槽位里的快照无法区分"旧规则的干净"与"新规则的干净"，回滚时不知道该回到
+  哪一版（见 `models/note_version.py` 与 `cleaning_service.CLEAN_RULES_VERSION`）。
+  `user_edit` / `system` 的快照与清洗规则无关 ⇒ 这一列**一律不写**（NULL）。
 """
 
 from __future__ import annotations
@@ -34,6 +39,7 @@ from ..config import get_settings
 from ..core.app_error import AppError, VERSION_NOT_FOUND
 from ..models.note import Note
 from ..models.note_version import NoteVersion, VersionSource
+from .cleaning_service import current_rules_version
 from .storage_service import upload_bytes, get_object_bytes, delete_file
 from . import vault_path
 
@@ -47,6 +53,31 @@ _MAX_VERSIONS = {
     VersionSource.AUTO_CLEAN.value: 10,
     VersionSource.SYSTEM.value: 50,
 }
+
+
+def _resolve_clean_rules_version(source: str, explicit: Optional[str]) -> Optional[str]:
+    """算出这一行 `note_versions.clean_rules_version` 该写什么
+
+    ## 三种情形（顺序即优先级）
+
+    1. `source != auto_clean` ⇒ **None**。用户编辑/系统操作与清洗规则无关，
+       往上写一个版本号会让"按规则版本分组"的统计混进无关行（与
+       `llm_calls` 里"没配价格就记 NULL 而不是 0"同一条原则）。
+    2. `auto_clean` 且调用方显式给了版本 ⇒ 用调用方的。**清洗管道就是走这条**：
+       `clean_tasks` 传的是"产出**这份旧内容**的规则版本"
+       （`cleaning_service.producing_rules_version(note.metadata_)`），
+       而不是"本次要用的版本" —— 两者差一格，传错会把快照标成它并不是的版本。
+    3. `auto_clean` 且没给 ⇒ 退回 `current_rules_version()`。这里刻意**不留
+       NULL**：`auto_clean` 快照的唯一意义就是"可回滚到某个已知规则版本"，
+       留空等于把这次改造的收益原样退回去；而现有唯一调用方（`clean_tasks`）
+       总会显式传值，所以这条只对新调用方生效，且"本次跑的就是当前版本"
+       在缺少更多信息时是唯一不违背事实的取值。
+    """
+    if source != VersionSource.AUTO_CLEAN.value:
+        return None
+    if explicit:
+        return str(explicit)
+    return current_rules_version()
 
 
 class VersionService:
@@ -63,6 +94,7 @@ class VersionService:
         source: str,
         db: AsyncSession,
         change_summary: Optional[str] = None,
+        clean_rules_version: Optional[str] = None,
     ) -> NoteVersion:
         """
         为指定笔记创建一个新版本快照
@@ -81,6 +113,12 @@ class VersionService:
             source: 版本来源，取 VersionSource 枚举值
             db: 异步数据库会话
             change_summary: 变更摘要（可选）
+            clean_rules_version: **产出该 content 的**清洗规则版本（C2，2026-11-22）。
+                只在 `source=auto_clean` 时生效：那时它就是"这份快照是哪套规则产的"
+                的答案，**必须传产出旧内容的版本**（不是本次要跑的新版本，
+                两者差一格，见 `_resolve_clean_rules_version`）。不传时退回
+                `cleaning_service.current_rules_version()`；`user_edit` /
+                `system` 传了也会被忽略并写 NULL。
 
         Returns:
             NoteVersion: 新创建的版本记录
@@ -89,12 +127,14 @@ class VersionService:
         # MAX+1 取号在并发下可能冲突，捕获 IntegrityError 重算重试（最多 3 次），见 docs/decisions.md#F-31
         from sqlalchemy.exc import IntegrityError
 
+        # 规则版本戳在**入口**算一次：三种情形（非 auto_clean / 显式 / 退回当前）
+        # 的判据只写在 `_resolve_clean_rules_version` 一处，重试时不会重复判定
+        rules_version = _resolve_clean_rules_version(source, clean_rules_version)
+
         for attempt in range(3):
             # 查询当前最大版本号
             max_result = await db.execute(
-                select(func.max(NoteVersion.version_number)).where(
-                    NoteVersion.note_id == note_id
-                )
+                select(func.max(NoteVersion.version_number)).where(NoteVersion.note_id == note_id)
             )
             max_version = max_result.scalar() or 0
             version_number = max_version + 1
@@ -127,6 +167,7 @@ class VersionService:
                 content_size=content_size,
                 change_summary=change_summary,
                 storage_path=storage_path,
+                clean_rules_version=rules_version,
             )
             db.add(version)
             try:
@@ -135,15 +176,14 @@ class VersionService:
             except IntegrityError:
                 # 并发重号：回滚后重算（旧路径文件残留为无害孤儿文件）
                 await db.rollback()
-                logger.warning(
-                    f"版本号冲突，重试 {attempt + 1}/3: note_id={note_id[:8]} v{version_number}"
-                )
+                logger.warning(f"版本号冲突，重试 {attempt + 1}/3: note_id={note_id[:8]} v{version_number}")
                 if attempt == 2:
                     raise
         await db.refresh(version)
 
         logger.info(
-            f"已创建笔记版本: note_id={note_id[:8]}, v{version_number}, source={source}, size={content_size} bytes"
+            f"已创建笔记版本: note_id={note_id[:8]}, v{version_number}, source={source}, "
+            f"size={content_size} bytes, clean_rules_version={rules_version}"
         )
 
         # 按来源上限清理旧版本
@@ -154,9 +194,7 @@ class VersionService:
     # --------------------------------------------------------------
     # 2. 查询版本列表
     # --------------------------------------------------------------
-    async def list_versions(
-        self, note_id: str, user_id: str, db: AsyncSession
-    ) -> List[NoteVersion]:
+    async def list_versions(self, note_id: str, user_id: str, db: AsyncSession) -> List[NoteVersion]:
         """
         查询指定笔记的版本历史列表（按版本号倒序）
 
@@ -211,15 +249,15 @@ class VersionService:
                 http_status=404,
             )
         try:
-            data = get_object_bytes(
-                settings.minio_bucket_markdown, version.storage_path
-            )
+            data = get_object_bytes(settings.minio_bucket_markdown, version.storage_path)
         except FileNotFoundError as e:
             # 版本内容文件已被外部删除（如用户手动清理历史版本），
             # 该版本已无可恢复内容：清理 DB 记录避免幽灵版本继续报错
             logger.warning(
                 "版本内容文件缺失，清理版本记录: note_id=%s, v%d, path=%s",
-                note_id[:8], version_number, version.storage_path,
+                note_id[:8],
+                version_number,
+                version.storage_path,
             )
             await db.delete(version)
             await db.commit()
@@ -326,9 +364,7 @@ class VersionService:
             AppError: 目标版本不存在，来自 get_version_content（VERSION_NOT_FOUND → 404）
         """
         # 获取笔记
-        result = await db.execute(
-            select(Note).where(Note.id == note_id, Note.user_id == user_id)
-        )
+        result = await db.execute(select(Note).where(Note.id == note_id, Note.user_id == user_id))
         note = result.scalars().first()
         if note is None:
             raise ValueError(f"笔记不存在: note_id={note_id}")
@@ -343,18 +379,12 @@ class VersionService:
             data = get_object_bytes(settings.minio_bucket_markdown, target_path)
             current_content = data.decode("utf-8")
         except Exception as e:
-            logger.error(
-                f"读取笔记当前内容失败，中止恢复: note_id={note_id[:8]}, err={e}"
-            )
-            raise ValueError(
-                f"读取笔记当前内容失败，无法创建恢复快照: {e}"
-            ) from e
+            logger.error(f"读取笔记当前内容失败，中止恢复: note_id={note_id[:8]}, err={e}")
+            raise ValueError(f"读取笔记当前内容失败，无法创建恢复快照: {e}") from e
 
         # 先读取目标版本内容（验证可读），成功后再创建快照，见 docs/decisions.md#F-31。
         # 旧实现先建快照再读目标，目标缺失时产生多余快照并返回 404。
-        target_content = await self.get_version_content(
-            note_id, version_number, user_id, db
-        )
+        target_content = await self.get_version_content(note_id, version_number, user_id, db)
 
         # 为当前内容创建版本快照（USER_EDIT）
         new_version = await self.create_version(
@@ -376,13 +406,13 @@ class VersionService:
 
         # 刷新笔记 updated_at（onupdate 不会在对象存储写入时触发）
         from sqlalchemy import func as sa_func
+
         note.updated_at = sa_func.now()
         await db.commit()
         await db.refresh(note)
 
         logger.info(
-            f"已恢复笔记版本: note_id={note_id[:8]}, target=v{version_number}, "
-            f"snapshot=v{new_version.version_number}"
+            f"已恢复笔记版本: note_id={note_id[:8]}, target=v{version_number}, snapshot=v{new_version.version_number}"
         )
         return new_version
 
@@ -438,9 +468,7 @@ class VersionService:
             try:
                 delete_file(settings.minio_bucket_markdown, version.storage_path)
             except Exception as e:
-                logger.warning(
-                    f"删除版本存储文件失败: path={version.storage_path}, err={e}"
-                )
+                logger.warning(f"删除版本存储文件失败: path={version.storage_path}, err={e}")
             # 再删除数据库记录
             await db.delete(version)
 

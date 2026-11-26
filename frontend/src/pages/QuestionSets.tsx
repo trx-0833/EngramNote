@@ -89,9 +89,13 @@ function groupByNote(
 ): NoteGroup[] {
   const map = new Map<string, QuizItem[]>();
   for (const q of questions) {
-    const list = map.get(q.note_id) || [];
+    // `note_id` 自 2026-11-25 起是 `string | null`（契约 `QuizItemResponse.note_id`：
+    // 物理删除笔记时题目保留、只断掉指向笔记的链）。分组键把 `null` 归一成 `''`：
+    // 所有"原笔记已删除"的题目落进同一个分组，标题用后端给的 `note_title`。
+    const noteId = q.note_id ?? '';
+    const list = map.get(noteId) || [];
     list.push(q);
-    map.set(q.note_id, list);
+    map.set(noteId, list);
   }
   return Array.from(map.entries())
     .map(([noteId, questions]) => ({
@@ -812,10 +816,21 @@ export default function QuestionSets() {
         title={t('questionSets.title')}
         spacing="md"
         actions={
-          <span className={styles.totalText}>
-            {t('questionSets.totalCount', { count: total })}
-            {filterActive ? t('questionSets.totalFiltered', { count: totalFiltered }) : ''}
-          </span>
+          <>
+            {/* C18：与知识卡片互链——同一批理解结果的记忆面 */}
+            <button
+              className="btn"
+              style={{ fontSize: '0.8rem', padding: '4px 12px' }}
+              onClick={() => navigate('/cards')}
+              title={t('questionSets.crossLinkCardsHint')}
+            >
+              {t('questionSets.crossLinkCards')}
+            </button>
+            <span className={styles.totalText}>
+              {t('questionSets.totalCount', { count: total })}
+              {filterActive ? t('questionSets.totalFiltered', { count: totalFiltered }) : ''}
+            </span>
+          </>
         }
       />
 
@@ -1040,16 +1055,21 @@ export default function QuestionSets() {
                               {t('questionSets.groupCount', { count: filtered.length })}
                             </span>
                           </div>
-                          <button
-                            className="btn btn-secondary"
-                            style={{ fontSize: 'var(--text-xs)', padding: '2px 8px' }}
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              navigate(`/notes/${group.note_id}`);
-                            }}
-                          >
-                            {t('questionSets.viewNote')}
-                          </button>
+                          {/* 「查看笔记」只在**有来源笔记**时出现：分组的 `note_id` 是
+                              `''` 时表示"原笔记已物理删除"（契约里 `note_id` 可为 null，
+                              见 `QuizItemResponse.note_id`），此时跳 `/notes/` 是个死链。 */}
+                          {group.note_id && (
+                            <button
+                              className="btn btn-secondary"
+                              style={{ fontSize: 'var(--text-xs)', padding: '2px 8px' }}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                navigate(`/notes/${group.note_id}`);
+                              }}
+                            >
+                              {t('questionSets.viewNote')}
+                            </button>
+                          )}
                         </div>
                       </td>
                     </tr>

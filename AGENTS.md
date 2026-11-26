@@ -68,16 +68,16 @@ git checkout -- frontend/package-lock.json              # npm 会剥掉 libc 元
 - 反引号是 PowerShell **语言**层面的转义符，装 PowerShell 7 **不能**解决这一点
   （7 只把默认编码改成 UTF-8，解决了编码类事故）。
 
-- **Python**：`D:\conda\envs\aiforlearn\python.exe`（3.11.17，装了 pytest / ruff / pytest-cov）
+- **Python**：**运行/审计环境 `<PYTHON>`**（3.11.17，pytest/ruff/alembic/fastapi/celery 全套——`start.bat` 用的就是它，2026-11-19 审计全量验证过）；开发测试环境 `<PYTHON>` 也可用（另含 pytest-cov）。两环境都能跑全量测试。
   - 钩子与脚本读 `PYTHON` 环境变量；**未设置时会回退到 `python`**，而 PATH 里的 `python`
     可能是 `D:\miniforge3\python.exe`（base 环境，**没装 ruff**）→ 表现为
     `No module named ruff`，看着像代码错，其实是解释器选错。
-  - 设置：`setx PYTHON "D:\conda\envs\aiforlearn\python.exe"`
+  - 设置：`setx PYTHON "<PYTHON>"`
 - **Node**：以 `frontend/package.json` 的 `engines` 为准
-- **后端测试**：`cd backend && python -m pytest -q`（全量 **1760 用例 / 约 32 分钟**）
+- **后端测试**：`cd backend && python -m pytest -q`（全量 **2269 用例 / 约 30–35 分钟**，实测 2026-11-19）
 - **后端 lint**：`cd backend && python -m ruff check app tests scripts`
 - **前端 lint**：`cd frontend && npm run lint`（已带 `--cache`，热跑约 3s、冷跑约 27s）
-- **前端单测**：`cd frontend && npx vitest run`（约 35–45s / 731 用例）
+- **前端单测**：`cd frontend && npx vitest run`（约 30–45s / **883 用例**，实测 2026-11-19）
 - **前端 e2e**：`cd frontend && npm run e2e`
 - **全量验证**：`bash scripts/verify.sh fast`（约 30–60s）；`full` 会加 pytest，很慢
 - **覆盖率**：`cd backend && python -m pytest --cov=app --cov-report=term-missing`

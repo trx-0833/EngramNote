@@ -58,7 +58,7 @@ CREATED = datetime(2026, 10, 18, 23, 0, 0, tzinfo=UTC)
 UPDATED = datetime(2026, 10, 19, 9, 12, 0, tzinfo=UTC)
 EXPORTED = datetime(2026, 10, 19, 10, 30, 0, tzinfo=UTC)
 
-SAMPLE_BODY = "# 拉哇水电站运行规程学习\n\n浮充与均充的区别……\n"
+SAMPLE_BODY = "# 示例水电站运行规程学习\n\n浮充与均充的区别……\n"
 
 
 # ---------------------------------------------------------------------------
@@ -123,7 +123,7 @@ class TestSanitizeFilename:
 
     def test_chinese_title_is_kept_verbatim(self):
         """中文标题**原样保留**（本项目 24 篇笔记的标题全是中文）"""
-        assert sanitize_filename("拉哇水电站运行规程学习") == "拉哇水电站运行规程学习"
+        assert sanitize_filename("示例水电站运行规程学习") == "示例水电站运行规程学习"
 
     @pytest.mark.parametrize("bad", list('\\/:*?"<>|'))
     def test_windows_illegal_chars_become_underscore(self, bad):
@@ -214,7 +214,7 @@ class TestContentDisposition:
     """`build_content_disposition` —— 中文文件名必须能安全地放进 HTTP 头"""
 
     def test_ascii_fallback_and_rfc5987_are_both_present(self):
-        cd = build_content_disposition("拉哇水电站")
+        cd = build_content_disposition("示例水电站")
         assert cd.startswith("attachment; ")
         assert 'filename="' in cd
         assert "filename*=UTF-8''" in cd
@@ -225,12 +225,12 @@ class TestContentDisposition:
         中文直接写进 `filename="…"` 会让 Starlette 在编码响应头时抛
         `UnicodeEncodeError`。这条断言把"头能否真的发出去"变成可执行的。
         """
-        cd = build_content_disposition("拉哇水电站运行规程学习")
+        cd = build_content_disposition("示例水电站运行规程学习")
         cd.encode("latin-1")  # 不抛异常即通过
 
     def test_ascii_fallback_replaces_non_ascii_with_underscore(self):
         """ASCII 回退里非 ASCII 换成 `_`，**不是删除**（删了回退名会变空串）"""
-        cd = build_content_disposition("拉哇")
+        cd = build_content_disposition("示例")
         fallback = re.search(r'filename="([^"]*)"', cd).group(1)
         assert fallback == "__.md"
         assert fallback.isascii()
@@ -253,7 +253,7 @@ class TestContentDisposition:
         """
         from urllib.parse import unquote  # 纯字符串解码，非网络（见上）
 
-        name = "拉哇水电站运行规程学习"
+        name = "示例水电站运行规程学习"
         cd = build_content_disposition(name)
         encoded = cd.split("filename*=UTF-8''", 1)[1]
         assert unquote(encoded) == f"{name}.md"
@@ -289,7 +289,7 @@ class TestContentDisposition:
 
 def _fm(**over):
     kwargs = dict(
-        title="拉哇水电站运行规程学习",
+        title="示例水电站运行规程学习",
         source_type="pdf",
         status="cleaned",
         variant="clean",
@@ -421,7 +421,7 @@ class TestBuildExportText:
 
     def test_exactly_one_blank_line_between(self):
         text = build_export_text(_fm(), SAMPLE_BODY)
-        assert "\n---\n\n# 拉哇" in text
+        assert "\n---\n\n# 示例" in text
 
     def test_body_is_byte_for_byte_unchanged(self):
         """★★ 正文**逐字不改** —— 导出是"把应用里的东西拿出来"
@@ -435,7 +435,7 @@ class TestBuildExportText:
 
     def test_round_trip_meta_and_body(self):
         meta, body = _parse_front_matter(build_export_text(_fm(), SAMPLE_BODY))
-        assert meta["title"] == "拉哇水电站运行规程学习"
+        assert meta["title"] == "示例水电站运行规程学习"
         assert body == SAMPLE_BODY
 
 
@@ -453,7 +453,7 @@ def _client() -> TestClient:
 def _make_user_and_note(
     session_factory,
     *,
-    title: str = "拉哇水电站运行规程学习",
+    title: str = "示例水电站运行规程学习",
     trashed: bool = False,
     clean_path: str | None = "/u/n.clean.md",
     original_path: str = "/u/n.md",
@@ -572,13 +572,13 @@ class TestExportEndpoint:
         from urllib.parse import unquote
 
         client = _client()
-        uid, nid = _make_user_and_note(test_db, title="拉哇水电站运行规程学习")
+        uid, nid = _make_user_and_note(test_db, title="示例水电站运行规程学习")
 
         resp = client.get(f"/api/notes/{nid}/export", headers=_auth(uid))
 
         cd = resp.headers["content-disposition"]
         encoded = cd.split("filename*=UTF-8''", 1)[1]
-        assert unquote(encoded) == "拉哇水电站运行规程学习.md"
+        assert unquote(encoded) == "示例水电站运行规程学习.md"
 
     def test_content_length_matches_body(self, test_db, patched_content):
         client = _client()

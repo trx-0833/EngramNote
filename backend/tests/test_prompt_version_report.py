@@ -49,19 +49,47 @@ def _now() -> datetime:
     return datetime.now(timezone.utc)
 
 
+#: 造数据时把时间戳往过去推的余量（2026-11-23 加，**修的是既有 flaky**）
+#:
+#: ## 为什么需要它
+#:
+#: 报表的窗口是**左闭右开**（`review_at < until` / `created_at < until`），
+#: 而缺省的 `until` 是"调用那一刻的 now()"。造数据的辅助函数原来也取
+#: `now()` —— 于是"刚插入的行"与"窗口上界"**可能是同一个瞬间**，那一行就
+#: 落在右开边界之外，报表里少一行。表现为同一份代码同一个用例**随机红绿**：
+#:
+#:     实测（本机 Windows）：连续两次 `datetime.now(timezone.utc)` 取到
+#:     **完全相同**值的概率 2000/2000 = 100%（系统时钟粒度 ~15.6ms）——
+#:     插入与查询相距不到一个 tick 时，两个 now() 一定相等 ⇒ 一定被排除。
+#:
+#: 这不是报表的缺陷（生产上"刚刚写入的记录晚一个报表周期出现"完全可接受），
+#: 是**测试造数据的方式**把一个不可观测的边界变成了断言。往过去推 1 秒既
+#: 明确表达"这行在窗口内"，也不再依赖任何时钟行为。
+#:
+#: 需要精确压边界的用例**显式传** `created_at` / `review_at`（见
+#: `TestWindow.test_time_window_is_half_open` 一类），它们不受本余量影响。
+_WRITE_BACKDATE = timedelta(seconds=1)
+
+
 # ---------------------------------------------------------------------------
 # 造数据
 # ---------------------------------------------------------------------------
+
 
 async def _make_user(session_factory, tag: str = "pv") -> str:
     from app.models.user import User
 
     uid = str(uuid.uuid4())
     async with session_factory() as db:
-        db.add(User(
-            id=uid, email=f"{tag}{uid[:8]}@example.com", username=f"{tag}{uid[:8]}",
-            hashed_password="x", is_active=True,
-        ))
+        db.add(
+            User(
+                id=uid,
+                email=f"{tag}{uid[:8]}@example.com",
+                username=f"{tag}{uid[:8]}",
+                hashed_password="x",
+                is_active=True,
+            )
+        )
         await db.commit()
     return uid
 
@@ -79,11 +107,19 @@ async def _make_card(
 
     cid = str(uuid.uuid4())
     async with session_factory() as db:
-        db.add(KnowledgeCard(
-            id=cid, user_id=user_id, note_id=None, card_type=CardType.concept,
-            title=title, content="内容", prompt_version=version, mastery_level=mastery,
-            created_at=created_at or _now(),
-        ))
+        db.add(
+            KnowledgeCard(
+                id=cid,
+                user_id=user_id,
+                note_id=None,
+                card_type=CardType.concept,
+                title=title,
+                content="内容",
+                prompt_version=version,
+                mastery_level=mastery,
+                created_at=created_at or _now() - _WRITE_BACKDATE,
+            )
+        )
         await db.commit()
     return cid
 
@@ -100,12 +136,19 @@ async def _make_quiz(
 
     qid = str(uuid.uuid4())
     async with session_factory() as db:
-        db.add(QuizItem(
-            id=qid, user_id=user_id, card_id=card_id,
-            question_type=QuestionType.choice, difficulty=DifficultyLevel.medium,
-            question="题干？", answer="答案", prompt_version=version,
-            created_at=created_at or _now(),
-        ))
+        db.add(
+            QuizItem(
+                id=qid,
+                user_id=user_id,
+                card_id=card_id,
+                question_type=QuestionType.choice,
+                difficulty=DifficultyLevel.medium,
+                question="题干？",
+                answer="答案",
+                prompt_version=version,
+                created_at=created_at or _now() - _WRITE_BACKDATE,
+            )
+        )
         await db.commit()
     return qid
 
@@ -123,11 +166,19 @@ async def _make_review(
 
     rid = str(uuid.uuid4())
     async with session_factory() as db:
-        db.add(ReviewLog(
-            id=rid, user_id=user_id, card_id=card_id, quiz_id=quiz_id,
-            user_answer="", is_correct=quality >= pv.PASS_QUALITY, quality=quality,
-            grading_method="choice", review_at=review_at or _now(),
-        ))
+        db.add(
+            ReviewLog(
+                id=rid,
+                user_id=user_id,
+                card_id=card_id,
+                quiz_id=quiz_id,
+                user_answer="",
+                is_correct=quality >= pv.PASS_QUALITY,
+                quality=quality,
+                grading_method="choice",
+                review_at=review_at or _now() - _WRITE_BACKDATE,
+            )
+        )
         await db.commit()
     return rid
 
@@ -145,12 +196,21 @@ async def _make_state(
     from app.models.review_state import ReviewState, ReviewStateKind
 
     async with session_factory() as db:
-        db.add(ReviewState(
-            id=str(uuid.uuid4()), user_id=user_id, item_type=item_type, item_id=item_id,
-            interval_days=interval_days, repetition=0, easiness_factor=2.5,
-            lapses=lapses, state=ReviewStateKind.learning, review_count=review_count,
-            last_reviewed_at=_now(),
-        ))
+        db.add(
+            ReviewState(
+                id=str(uuid.uuid4()),
+                user_id=user_id,
+                item_type=item_type,
+                item_id=item_id,
+                interval_days=interval_days,
+                repetition=0,
+                easiness_factor=2.5,
+                lapses=lapses,
+                state=ReviewStateKind.learning,
+                review_count=review_count,
+                last_reviewed_at=_now(),
+            )
+        )
         await db.commit()
 
 
@@ -164,10 +224,7 @@ def _bucket(report: Dict[str, Any], version: Optional[str]) -> Dict[str, Any]:
     for bucket in report["buckets"]:
         if bucket["prompt_version"] == version:
             return bucket
-    raise AssertionError(
-        f"报表里没有版本 {version!r} 的桶，实际有："
-        f"{[b['prompt_version'] for b in report['buckets']]}"
-    )
+    raise AssertionError(f"报表里没有版本 {version!r} 的桶，实际有：{[b['prompt_version'] for b in report['buckets']]}")
 
 
 def _all_notes(report: Dict[str, Any]) -> str:
@@ -177,6 +234,7 @@ def _all_notes(report: Dict[str, Any]) -> str:
 # ---------------------------------------------------------------------------
 # 分组
 # ---------------------------------------------------------------------------
+
 
 @pytest.mark.asyncio
 class TestGrouping:
@@ -247,10 +305,8 @@ class TestGrouping:
         uid = await _make_user(test_db)
         card_a = await _make_card(test_db, uid, version="1")
         card_b = await _make_card(test_db, uid, version="1")
-        await _make_state(test_db, uid, item_type="card", item_id=card_a,
-                          lapses=1, interval_days=3)
-        await _make_state(test_db, uid, item_type="card", item_id=card_b,
-                          lapses=3, interval_days=7)
+        await _make_state(test_db, uid, item_type="card", item_id=card_a, lapses=1, interval_days=3)
+        await _make_state(test_db, uid, item_type="card", item_id=card_b, lapses=3, interval_days=7)
 
         report = await _report(test_db, uid)
 
@@ -313,6 +369,7 @@ class TestGrouping:
 # 三个状态
 # ---------------------------------------------------------------------------
 
+
 @pytest.mark.asyncio
 class TestThreeStates:
     async def test_unknown_rows_are_a_separate_bucket(self, test_db):
@@ -339,21 +396,27 @@ class TestThreeStates:
 
         report = await _report(test_db, uid)
 
-        entries = {
-            e["prompt_name"]: e
-            for e in report["registry"]["registered_without_data"]
-        }
+        entries = {(e["prompt_name"], e["version"]): e for e in report["registry"]["registered_without_data"]}
         producers = {s.prompt_name for s in pv.CONTENT_SOURCES}
-        assert set(entries) == producers, "每条内容生产者的「没有数据」都应当被报出来"
+        assert {name for name, _version in entries} == producers, "每条内容生产者的「没有数据」都应当被报出来"
 
-        card_entry = entries["understanding_session"]
+        # B4（2026-11-22）：`understanding_session` 现在声明了**两个**版本
+        # （`"1"` = 存量全部卡片，`"2"` = 可检验判据版）。于是「尚未生效」是按
+        # **(提示词, 版本)** 逐条报的 —— 取**当前版**那一条来断言，
+        # 而不是把同一条提示词的两个版本混成一个（A5 的设计，见
+        # `TestMultiVersionProducers::test_registered_without_data_is_per_version`）。
+        card_entry = next(
+            e
+            for e in report["registry"]["registered_without_data"]
+            if e["prompt_name"] == "understanding_session" and e["is_current"]
+        )
         assert card_entry["version"] == PROMPT_VERSIONS["understanding_session"]
         assert card_entry["kind"] == "card"
         # 卡片表里有版本未知的行 → 不许断定"这一版没有效果"
         assert card_entry["unknown_version_rows_in_table"] == 2
         assert "可能" in card_entry["note"]
 
-        quiz_entry = entries["question_session"]
+        quiz_entry = entries[("question_session", PROMPT_VERSIONS["question_session"])]
         assert quiz_entry["kind"] == "quiz"
         # 题目表里同样有未知行
         assert quiz_entry["unknown_version_rows_in_table"] == 1
@@ -363,13 +426,20 @@ class TestThreeStates:
     async def test_registered_version_with_data_drops_out_of_without_data(self, test_db):
         """反过来：真的产出了带版本号的内容之后，就不该再说"还没生效" """
         uid = await _make_user(test_db)
-        await _make_card(test_db, uid, version=PROMPT_VERSIONS["understanding_session"])
+        current = PROMPT_VERSIONS["understanding_session"]
+        await _make_card(test_db, uid, version=current)
 
         report = await _report(test_db, uid)
 
-        names = {e["prompt_name"] for e in report["registry"]["registered_without_data"]}
-        assert "understanding_session" not in names
-        assert _bucket(report, PROMPT_VERSIONS["understanding_session"])["state"] == "registered"
+        # B4：只断言**当前版**那一条不再出现（历史版 `"1"` 仍应留在清单里，
+        # 它是"存量卡片由哪一版产出"的唯一说明）。
+        still_pending = [
+            e
+            for e in report["registry"]["registered_without_data"]
+            if e["prompt_name"] == "understanding_session" and e["version"] == current
+        ]
+        assert not still_pending
+        assert _bucket(report, current)["state"] == "registered"
 
     async def test_registered_without_data_is_still_a_caveat_when_table_is_empty(self, test_db):
         """表里一行未知数据都没有时，措辞应当是"尚未生效"而不是"可能是它产出的" """
@@ -406,10 +476,22 @@ class TestThreeStates:
 
         bucket = _bucket(report, "1")
         assert bucket["state"] == "registered"
-        expected = sorted(n for n, v in PROMPT_VERSIONS.items() if v == "1")
+        # B4（2026-11-22）：桶里的"登记提示词"是 **PROMPT_VERSIONS 的当前值**
+        # ∪ **CONTENT_SOURCES 声明的历史版本**（A5 起一条提示词可以有多个版本）。
+        # `understanding_session` 现在是 `"1"` → `"2"`，它的 `"1"` 属历史版本，
+        # 仍必须出现在桶 1 里 —— 否则存量卡片在这一桶里失去生产者。
+        expected = sorted(
+            {n for n, v in PROMPT_VERSIONS.items() if v == "1"}
+            | {s.prompt_name for s in pv.CONTENT_SOURCES if "1" in s.versions}
+        )
         assert bucket["registered_prompts"] == expected
+        # 生产者仍按"这一版**可能**产出哪些表"声明：`understanding_session` 的
+        # `versions` 含 `"1"`，所以它仍在卡片侧生产者里。
         assert set(bucket["producers"]["cards"]) == {
-            "understanding_session", "combined_analysis_session",
+            "understanding_session",
+            # ⚠️ D4（2026-11-22）：`combined_analysis_session` 已从 `CONTENT_SOURCES`
+            # 摘除 —— 它从未执行过（三重证据见 `01b-rebuttal.md` §D），
+            # 留着它只会让报表永远报一条「已登记但 0 产出」的假警报。
             "generate_extension_knowledge",
         }
         assert bucket["producers"]["quizzes"] == ["question_session"]
@@ -436,6 +518,7 @@ class TestThreeStates:
 # 时间窗
 # ---------------------------------------------------------------------------
 
+
 @pytest.mark.asyncio
 class TestWindow:
     async def test_content_window_filters_on_created_at(self, test_db):
@@ -452,10 +535,8 @@ class TestWindow:
     async def test_review_window_filters_on_review_at(self, test_db):
         uid = await _make_user(test_db)
         card = await _make_card(test_db, uid, version="1")
-        await _make_review(test_db, uid, card_id=card, quality=5,
-                           review_at=_now() - timedelta(days=100))
-        await _make_review(test_db, uid, card_id=card, quality=0,
-                           review_at=_now() - timedelta(days=1))
+        await _make_review(test_db, uid, card_id=card, quality=5, review_at=_now() - timedelta(days=100))
+        await _make_review(test_db, uid, card_id=card, quality=0, review_at=_now() - timedelta(days=1))
 
         report = await _report(test_db, uid, since=_now() - timedelta(days=30), until=_now())
 
@@ -470,8 +551,7 @@ class TestWindow:
         """
         uid = await _make_user(test_db)
         old = await _make_card(test_db, uid, version="1", created_at=_now() - timedelta(days=200))
-        await _make_review(test_db, uid, card_id=old, quality=5,
-                           review_at=_now() - timedelta(days=200))
+        await _make_review(test_db, uid, card_id=old, quality=5, review_at=_now() - timedelta(days=200))
 
         report = await _report(test_db, uid, since=_now() - timedelta(days=30), until=_now())
 
@@ -488,7 +568,10 @@ class TestWindow:
         await _make_card(test_db, uid, version="1", created_at=created)
 
         inside = await _report(
-            test_db, uid, since=created - timedelta(seconds=1), until=created + timedelta(seconds=1),
+            test_db,
+            uid,
+            since=created - timedelta(seconds=1),
+            until=created + timedelta(seconds=1),
         )
         boundary = await _report(test_db, uid, since=created - timedelta(seconds=1), until=created)
 
@@ -499,6 +582,7 @@ class TestWindow:
 # ---------------------------------------------------------------------------
 # 空库 / 诚实性
 # ---------------------------------------------------------------------------
+
 
 @pytest.mark.asyncio
 class TestHonesty:
@@ -631,6 +715,7 @@ class TestHonesty:
 # 用户隔离
 # ---------------------------------------------------------------------------
 
+
 @pytest.mark.asyncio
 class TestIsolation:
     async def test_other_users_content_and_reviews_are_not_counted(self, test_db):
@@ -640,8 +725,7 @@ class TestIsolation:
 
         other_card = await _make_card(test_db, other, version="1")
         await _make_review(test_db, other, card_id=other_card, quality=5)
-        await _make_state(test_db, other, item_type="card", item_id=other_card,
-                          lapses=9, interval_days=99)
+        await _make_state(test_db, other, item_type="card", item_id=other_card, lapses=9, interval_days=99)
 
         my_card = await _make_card(test_db, mine, version="1")
         await _make_review(test_db, mine, card_id=my_card, quality=0)
@@ -672,6 +756,23 @@ class TestIsolation:
 #: `...`，测试因此变红）。
 _WRITE_SITE_RE = re.compile(r'prompt_version\(\s*"([a-z][a-z0-9_]*)"\s*\)')
 
+#: 内容表（版本报表能按它们分桶）。`qa_turns` **不在其中** —— 它是问答历史，
+#: 不产出卡片/题目，但它仍然是一个**合法**的写入落点（所以不必排除，只需分类）。
+CONTENT_TABLES = {"knowledge_cards", "quiz_items"}
+
+# ---- 2026-11 的根修（D1a）：把"临时排除集"换成"目标表维度" ----
+#
+# 旧版本里这里有一份 `_NON_CONTENT_WRITE_SITES = {"rag_answer_stream", "note_ask_stream"}`
+# —— A1 把问答的版本写进 `qa_turns.prompt_version` 之后，扫描器把这两处也算成
+# "内容表写入点"，当时的做法是把它们从判据里**排掉**。
+#
+# 那是绕行：排除集本身没有依据，将来新增一个真正的卡片写入点时，只要顺手往
+# 排除集里塞个名字，断言就绿了。
+#
+# 现在每个写入点都在 `prompts.PROMPT_VERSION_SINKS` 里声明了**落到哪一列**
+# （`knowledge_cards` / `quiz_items` / `qa_turns` / `llm_calls`），于是断言可以
+# 改成"源码里的写入点集合 == 声明过落点的集合"，**零例外**。
+
 
 class TestContentSourceCoverage:
     """★ 防止报表**静默漏掉**新出现的写入点
@@ -692,12 +793,54 @@ class TestContentSourceCoverage:
         found = self._write_site_names()
         assert len(found) >= 4, f"只扫到 {found}，扫描器可能已经失效"
 
-    def test_content_sources_cover_every_write_site(self):
-        declared = {source.prompt_name for source in pv.CONTENT_SOURCES}
-        assert self._write_site_names() == declared, (
-            "源码里的 prompt_version(...) 写入点与 CONTENT_SOURCES 声明不一致 —— "
-            "新增写入点时必须同时加进声明，否则它的版本不会出现在报表里"
+    def test_scanner_is_not_fooled_by_comments(self):
+        """★ 扫描器必须能区分"真写入点"与"注释里举的例子"
+
+        审计实测（§1.3）：`understand_tasks.py:428/528` 那两行解释性注释里
+        正好写着 `question_session` 的调用形状，于是 `question_session`
+        **靠注释**才被"覆盖"。这条用一个只在注释/文档里出现的名字验证：
+        它不该出现在扫描结果里。
+
+        `cache_hit` 是个好样本：A4 之后源码里**已经没有任何** `scene="cache_hit"`
+        的写入（那是本次整改的成果），而 `gateway.py` / `llm_cache_service.py`
+        的注释里还在讨论它 —— 扫描器若被注释骗，就会把它扫进来。
+        """
+        assert "cache_hit" not in self._write_site_names()
+
+    def test_every_write_site_declares_its_target_table(self):
+        """★ 写入点集合 == 声明过落点的集合（D1a 的根修，零例外）"""
+        scanned = self._write_site_names()
+        declared = set(pv._write_site_targets())
+        assert scanned == declared, (
+            "源码里的 `prompt_version(...)` 写入点与 `prompts.PROMPT_VERSION_SINKS` "
+            "的声明不一致：\n"
+            f"  只在源码里（未声明落点）: {sorted(scanned - declared)}\n"
+            f"  只在声明里（源码里没有这个调用）: {sorted(declared - scanned)}\n"
+            "  新增写入点必须在 PROMPT_VERSION_SINKS 里声明它落到哪张表。"
         )
+
+    def test_content_sources_are_exactly_the_content_table_writers(self):
+        """★ `CONTENT_SOURCES` 必须恰好是"写内容表"的那些写入点
+
+        写 `qa_turns` 的（问答）不该混进来 —— 它们不产出卡片/题目，
+        混进来会让报表声称"这条提示词产出了卡片"。反过来，写内容表的一条都不能漏。
+        """
+        targets = pv._write_site_targets()
+        expected = {name for name, table in targets.items() if table in CONTENT_TABLES}
+        declared = {source.prompt_name for source in pv.CONTENT_SOURCES}
+        assert expected == declared, (
+            f"写内容表的写入点是 {sorted(expected)}，而 CONTENT_SOURCES 声明的是 {sorted(declared)}"
+        )
+        qa = {name for name, table in targets.items() if table not in CONTENT_TABLES}
+        assert qa, "问答侧的两个写入点应当仍在目标表映射里（它们写 qa_turns.prompt_version）"
+
+    def test_each_source_target_table_matches_its_sink(self):
+        """★ `ContentSource.target_table` 与 `PROMPT_VERSION_SINKS` 必须互证"""
+        for source in pv.CONTENT_SOURCES:
+            column = f"{source.target_table}.prompt_version"
+            assert column in pv.PROMPT_VERSION_SINKS[source.prompt_name], (
+                f"{source.prompt_name} 的 target_table={source.target_table} 与 PROMPT_VERSION_SINKS 的声明不一致"
+            )
 
     def test_every_declared_source_is_registered(self):
         """声明了的提示词必须在登记表里有版本号，否则它写进列里的是 NULL"""
@@ -706,10 +849,210 @@ class TestContentSourceCoverage:
             assert source.kind in (pv.KIND_CARD, pv.KIND_QUIZ)
             assert source.what, "中文说明不能为空 —— 它会直接出现在报表里"
 
+    def test_declared_versions_cover_the_current_version(self):
+        """★ 当前版本必须在自己声明的 `versions` 里（否则新产出的行没有归属）"""
+        for source in pv.CONTENT_SOURCES:
+            assert source.versions, f"{source.prompt_name} 的 versions 不能为空"
+            assert source.current_version in source.versions, (
+                f"{source.prompt_name} 的当前版本 {source.current_version!r} 不在 versions={source.versions} 里"
+            )
+
+
+#: 四条**死路径**（`app/` 内零调用方，审计 §3.3 P2-7 实测）
+#:
+#: D4 的处理是**标注，不是删除**：删了会让历史对照与 golden 一起失效
+#: （旧文本不可复现就答不了"v2 比 v1 好吗"），删登记还会让"以后想复活"
+#: 从"改一处调用方"变成"重建提示词 + 重算 golden"。
+DEAD_PROMPT_PATHS = (
+    "summarize_chapter",
+    "extract_knowledge_points",
+    "generate_questions",
+    "generate_questions_batch",
+)
+
+
+class TestDeadPaths:
+    """★ D4（2026-11-22）：死路径必须**被标注**，且标注必须是真的
+
+    这条守卫防两个方向：
+
+    1. **漏标**：某条死路径悄悄消失（有人"顺手清理"，从此历史对照失效），
+       或某条新死路径出现却没人标注（下一个人以为是活路径，去改它）；
+    2. **假标注**：标记成"死路径"的东西其实被复活了（调用方回来了），
+       而说明还停在"无调用方"—— 那比不标更坏，因为它会骗人不去查。
+    """
+
+    def _source_of_prompts(self) -> str:
+        return (BACKEND_DIR / "app" / "services" / "llm" / "prompts.py").read_text(encoding="utf-8")
+
+    @staticmethod
+    def _code_only(path: Path) -> str:
+        """去掉文档字符串与注释后的源码（行号不变）
+
+        ⚠️ 必须去注释：`llm_service.py` / `llm_accounting_service.py` 的
+        docstring 里为了举例写了 `service.summarize_chapter(...)` 这种形状，
+        纯文本扫描会把"解释"当成"调用"（`_agenttmp/ai-audit/01-prompt-registry.md`
+        记过同一类事故：注释把守卫骗过去了）。
+        """
+        import ast
+
+        src = path.read_text(encoding="utf-8")
+        tree = ast.parse(src)
+        lines = src.splitlines()
+        drop = set()
+        for node in ast.walk(tree):
+            if not isinstance(node, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
+                continue
+            body = getattr(node, "body", None) or []
+            if (
+                body
+                and isinstance(body[0], ast.Expr)
+                and isinstance(body[0].value, ast.Constant)
+                and isinstance(body[0].value.value, str)
+            ):
+                drop.update(range(body[0].lineno, (body[0].end_lineno or body[0].lineno) + 1))
+        return "\n".join("" if i in drop else line.split("#", 1)[0] for i, line in enumerate(lines, 1))
+
+    def test_dead_paths_are_documented_as_dead(self):
+        """四条死路径的登记项必须带「死路径」标注"""
+        src = self._source_of_prompts()
+        for name in DEAD_PROMPT_PATHS:
+            assert f'"{name}":' in src, f"{name} 的登记项不见了 —— 死路径也不许静默删除（D4）"
+        # 标注文案（两处：PROMPT_VERSIONS 与 PROMPT_VERSION_SINKS）
+        assert src.count("死路径（无调用方，保留仅为可复现）") >= 2, (
+            "「死路径（无调用方，保留仅为可复现）」这条标注被删了 —— "
+            "它让读表的人一眼看到这些登记不产出任何东西（D4 的最低要求）"
+        )
+
+    def test_dead_paths_really_have_no_call_site(self):
+        """★ 标成「无调用方」就**必须**真的没有调用方（否则标注在骗人）
+
+        ## 唯一的豁免及其依据（不是"为了变绿"）
+
+        `understanding_service.py` 里有两个**自身不可达**的包装函数
+        （`generate_chapter_summary` / `extract_knowledge_points_from_chapter`，
+        审计 §3.3 P2-7 原文："`understanding_service.py:189-236` 两个函数自身也不可达"），
+        它们内部各调一次这两个方法。也就是说：**调用存在，但调用者本身进不去**。
+
+        本用例把这条豁免**锚在函数名上**，而不是锚在文件名上：
+        那两个包装函数必须还在（下一条断言），否则"豁免一个不存在的入口"就是空转。
+        """
+        #: 自身不可达、但内部仍会调用死路径的包装函数
+        allowed = {
+            "app/services/understanding_service.py": (
+                "generate_chapter_summary",
+                "extract_knowledge_points_from_chapter",
+            )
+        }
+
+        offenders = []
+        for path in (BACKEND_DIR / "app").rglob("*.py"):
+            rel = path.relative_to(BACKEND_DIR).as_posix()
+            if path.name == "scenes.py":
+                continue  # 定义处，不是调用处
+            if rel in allowed:
+                continue
+            code = self._code_only(path)
+            for name in DEAD_PROMPT_PATHS:
+                if f".{name}(" in code:
+                    offenders.append(f"{rel} → {name}")
+        assert not offenders, (
+            "这些「死路径」出现了调用方 —— 说明它们被复活了，而说明还写着「无调用方」：\n  "
+            + "\n  ".join(offenders)
+            + "\n  复活是正确的，但请同时把 PROMPT_VERSIONS / PROMPT_VERSION_SINKS 的"
+            "「死路径」标注去掉，并补 golden 摘要。"
+        )
+
+        # 豁免必须锚在真实存在的入口上（否则就是给一个不存在的函数开口子）
+        wrapper_rel = "app/services/understanding_service.py"
+        wrapper_src = self._code_only(BACKEND_DIR / wrapper_rel)
+        for func in allowed[wrapper_rel]:
+            assert f"async def {func}(" in wrapper_src, (
+                f"豁免里的包装函数 {func} 不见了 —— 若它已被删除，这条豁免必须一起删"
+            )
+
+
+@pytest.mark.asyncio
+class TestMultiVersionProducers:
+    """★ A5：一条提示词声明多个历史版本，切版那一刻存量归属不能丢
+
+    这是 P0-2 的**隐藏阻塞**：`_producers_for` 原来按"登记值 == 版本"单值反查，
+    于是把 `question_session` 登记成 `"6"` 之后，真库 2574 行 `"1"` 的题
+    **没有任何 quiz 侧生产者** —— 而 `"1"` 仍在外层 registered 集合里
+    （别的提示词还是 `"1"`）⇒ 报表不报错、不告警，只给一个静默的空归属桶。
+    见 `_agenttmp/ai-audit/02b-rebuttal.md` §B。
+    """
+
+    async def test_every_declared_question_version_has_a_producer(self, test_db):
+        uid = await _make_user(test_db)
+        source = next(s for s in pv.CONTENT_SOURCES if s.prompt_name == "question_session")
+        card = await _make_card(test_db, uid, version="1")
+        for version in source.versions:
+            await _make_quiz(test_db, uid, card, version=version)
+
+        report = await _report(test_db, uid)
+
+        for version in source.versions:
+            bucket = _bucket(report, version)
+            assert bucket["state"] == "registered", f"版本 {version} 被判成了未登记"
+            assert bucket["producers"]["quizzes"] == ["question_session"], (
+                f"版本 {version} 的题目没有生产者 —— 存量行会失去归属"
+            )
+
+    async def test_the_new_default_version_is_declared_and_attributable(self, test_db):
+        """★ Z3（2026-11-26）：新默认版 `"8"`（v5 文本）必须**声明在册**且能被归属
+
+        切默认版时最容易漏的一步是 `CONTENT_SOURCES.versions`：漏了那一刻，
+        用新版产出的题目**没有任何生产者声明** ⇒ 报表给一个静默的空归属桶
+        （这正是 A5 修的 P0-2，切版会把它重新制造出来）。
+
+        这条同时钉住三处一致：`PROMPT_VERSIONS` / `DEFAULT_QUESTION_PROMPT_VERSION`
+        / `CONTENT_SOURCES.versions`。少一处就红。
+        """
+        from app.services.llm.prompts import DEFAULT_QUESTION_PROMPT_VERSION
+
+        source = next(s for s in pv.CONTENT_SOURCES if s.prompt_name == "question_session")
+        assert DEFAULT_QUESTION_PROMPT_VERSION == "8"
+        assert PROMPT_VERSIONS["question_session"] == DEFAULT_QUESTION_PROMPT_VERSION
+        assert DEFAULT_QUESTION_PROMPT_VERSION in source.versions, (
+            f"新默认版 {DEFAULT_QUESTION_PROMPT_VERSION} 不在 CONTENT_SOURCES.versions 里 —— "
+            "它产出的题目会失去生产者声明"
+        )
+
+        uid = await _make_user(test_db)
+        card = await _make_card(test_db, uid, version="7")
+        await _make_quiz(test_db, uid, card, version="8")
+
+        report = await _report(test_db, uid)
+        bucket = _bucket(report, "8")
+        assert bucket["state"] == "registered", "版本 8 被判成了未登记（PROMPT_VERSIONS 没跟上）"
+        assert bucket["producers"]["quizzes"] == ["question_session"], (
+            "版本 8 的题目没有生产者 —— 切版那一刻存量归属就丢了"
+        )
+
+    async def test_registered_without_data_is_per_version(self, test_db):
+        """「尚未生效」按 **(提示词, 版本)** 逐条报，而不是每条提示词只报当前版"""
+        uid = await _make_user(test_db)
+
+        report = await _report(test_db, uid)
+
+        question_entries = [
+            e for e in report["registry"]["registered_without_data"] if e["prompt_name"] == "question_session"
+        ]
+        source = next(s for s in pv.CONTENT_SOURCES if s.prompt_name == "question_session")
+        assert {e["version"] for e in question_entries} == set(source.versions), (
+            "每个声明过的版本都该有自己那一行「尚未生效」"
+        )
+        # 当前版要被标出来：读的人靠它区分"这是现状"与"这是历史/排期"
+        current = [e for e in question_entries if e["is_current"]]
+        assert len(current) == 1
+        assert current[0]["version"] == PROMPT_VERSIONS["question_session"]
+
 
 # ---------------------------------------------------------------------------
 # HTTP 契约
 # ---------------------------------------------------------------------------
+
 
 class TestAPI:
     """接口只返回**当前用户**的版本报表
@@ -731,11 +1074,14 @@ class TestAPI:
 
     def _auth(self) -> tuple[dict, str]:
         suffix = uuid.uuid4().hex[:8]
-        resp = self._client().post("/api/auth/register", json={
-            "email": f"pvr{suffix}@example.com",
-            "username": f"pvr{suffix}",
-            "password": "PvrPass123!",
-        })
+        resp = self._client().post(
+            "/api/auth/register",
+            json={
+                "email": f"pvr{suffix}@example.com",
+                "username": f"pvr{suffix}",
+                "password": "PvrPass123!",
+            },
+        )
         assert resp.status_code in (200, 201), resp.text
         headers = {"Authorization": f"Bearer {resp.json()['access_token']}"}
         me = self._client().get("/api/auth/me", headers=headers).json()
@@ -763,9 +1109,15 @@ class TestAPI:
 
     def test_rejects_out_of_range_days(self, test_db):
         headers, _ = self._auth()
-        assert self._client().get(
-            "/api/llm/prompt-versions?days=0", headers=headers,
-        ).status_code == 422
+        assert (
+            self._client()
+            .get(
+                "/api/llm/prompt-versions?days=0",
+                headers=headers,
+            )
+            .status_code
+            == 422
+        )
 
     # ---- 接线（反空转） ----
 

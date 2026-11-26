@@ -53,6 +53,18 @@ _embedding_service = None
 # lru_cache 以 text_hash 为键，需要通过注册表回查原文进行编码
 _hash_to_text_registry: Dict[str, str] = {}
 
+#: 注册表容量上限（2026-11 审计 04-R03）：此前只进不出，长跑 worker 的
+#: 每次编码都让它缓慢膨胀。容量与 lru_cache(1024) 同量级并留余量；
+#: 超限按插入序淘汰——被淘汰项只是丢缓存，不影响正确性。
+_HASH_REGISTRY_MAX = 4096
+
+
+def _register_text(text_hash: str, text: str) -> None:
+    """把哈希→原文登记进注册表（有界：超限按插入序淘汰最旧项）"""
+    if len(_hash_to_text_registry) >= _HASH_REGISTRY_MAX:
+        _hash_to_text_registry.pop(next(iter(_hash_to_text_registry)))
+    _hash_to_text_registry[text_hash] = text
+
 
 def _get_embedding_service():
     """
@@ -123,25 +135,44 @@ def encode_text(texts: List[str]) -> List[List[float]]:
     if not texts:
         return []
 
-    results: List[List[float]] = []
+    # 2026-11 审计 04-R02：未命中缓存的文本合并成**一次**批量 forward——
+    # 此前逐条 encode，backfill 100 条就是 100 次单文本前向，
+    # embedding_batch_size 的配置形同虚设（CPU 上批量对 500 字文本通常 2~4× 吞吐）。
+    hashes: List[str] = []
+    seen: Dict[str, List[float]] = {}
+    misses: List[str] = []
+    miss_hashes: List[str] = []
     for text in texts:
-        # 以 sha256(text)[:16] 作为缓存键
         text_hash = hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]
-        # 注册哈希到原文的映射（供 _cached_encode 回查）
-        _hash_to_text_registry[text_hash] = text
+        _register_text(text_hash, text)
+        hashes.append(text_hash)
         try:
             embedding = _cached_encode(text_hash)
-            results.append(embedding[0])
-        except Exception as e:
-            logger.warning(f"缓存编码失败，回退到直接编码: {e}")
-            try:
-                service = _get_embedding_service()
-                emb = service.encode([text])
-                results.append(emb[0] if emb else [])
-            except Exception as fallback_err:
-                logger.error(f"直接编码也失败: {fallback_err}")
-                results.append([])
-    return results
+            seen[text_hash] = embedding[0]
+        except Exception:
+            misses.append(text)
+            miss_hashes.append(text_hash)
+
+    if misses:
+        try:
+            service = _get_embedding_service()
+            batch_embeddings = service.encode(misses)
+            if len(batch_embeddings) != len(misses):
+                raise RuntimeError(f"批量编码返回 {len(batch_embeddings)} 条，输入 {len(misses)} 条")
+            for text_hash, emb in zip(miss_hashes, batch_embeddings, strict=True):
+                seen[text_hash] = emb or []
+        except Exception as batch_err:
+            logger.warning(f"批量编码失败，回退到逐条: {batch_err}")
+            for text, text_hash in zip(misses, miss_hashes, strict=True):
+                try:
+                    service = _get_embedding_service()
+                    emb = service.encode([text])
+                    seen[text_hash] = emb[0] if emb else []
+                except Exception as fallback_err:
+                    logger.error(f"直接编码也失败: {fallback_err}")
+                    seen[text_hash] = []
+
+    return [seen[h] for h in hashes]
 
 
 #: `embed_cards` 单批处理多少张卡。
@@ -356,6 +387,20 @@ def embed_chunks(limit: int = EMBED_CHUNKS_BATCH) -> Dict[str, int]:
     已嵌入的**不重算** —— 换模型要重算时把 `has_embedding` 置回 False
     另行处理（与 `embed_cards` 同一条口径）。
 
+    ## 嵌入文本的口径（2026-11-23，任务 C）
+
+    文本一律走 `services.chunk_service.build_chunk_embedding_text(heading_path, content)`，
+    与 FTS 的 `grams` **同源**：
+
+    - 开关 `chunk_embedding_include_heading` **默认关** ⇒ 返回 `content` 原文，
+      与本次改动之前逐字节相同（今天是 1464 条向量、单一模型 `bge-m3`）；
+    - 打开后才把章节路径拼进去。⚠️ 但"打开开关"**本身不会**让本任务重算旧行
+      （`has_embedding` 仍是 True、"模型"也没变 ⇒ 不在待补集合里）：
+      必须先跑 `scripts/index_chunks.py --no-carry-embeddings` —— 它重建 chunk 行，
+      且**不**把旧向量搬回来，新行 `has_embedding=False`，本任务才看得见它们。
+      `--no-carry-embeddings` 不能省：默认的向量保全按"正文逐字节相等"搬回旧向量，
+      而本开关不改正文 ⇒ 旧向量会被当成合格向量留下来，向量侧永远停在旧口径。
+
     Args:
         limit: 本批最多处理多少条（默认 200）
 
@@ -374,6 +419,7 @@ async def _embed_chunks_async(limit: int) -> Dict[str, int]:
 
     from ..models.chunk import Chunk, pack_vector
     from ..models.note import Note
+    from ..services.chunk_service import build_chunk_embedding_text
     from .common import get_sync_session
 
     session_factory = get_sync_session()
@@ -382,7 +428,12 @@ async def _embed_chunks_async(limit: int) -> Dict[str, int]:
         expected_model = settings.embedding_model
         rows = (
             await session.execute(
-                select(Chunk.id, Chunk.content)
+                # 2026-11-23（任务 C）：`heading_path` 也要取出来 —— 嵌入文本的口径
+                # 由 `build_chunk_embedding_text` 唯一定义（与 FTS 的 `grams` 同源）。
+                # 此前这里只取 `content`，于是开关 `chunk_embedding_include_heading`
+                # 打开时**只有倒排变了、向量没变** ⇒ 正是那个函数 docstring 警告的
+                # "FTS 与向量分叉"（向量搜不到章节名、关键词搜得到，反之亦然）。
+                select(Chunk.id, Chunk.content, Chunk.heading_path)
                 .where(
                     # n3（round3）：「统一判据」原来只覆盖 7 处里的 4 处，这里仍内联复制
                     # `or_(...)` —— 下次改判据还会分叉。现在全部走同一个 helper。
@@ -423,7 +474,7 @@ async def _embed_chunks_async(limit: int) -> Dict[str, int]:
                 "skipped_reason": "fallback_model",
             }
 
-        texts = [content or "" for _cid, content in rows]
+        texts = [build_chunk_embedding_text(heading_path, content) for _cid, content, heading_path in rows]
         vectors = encode_text(texts)
 
         # 冷启动失明（2026-11-16 第三轮审计）：编码**前**取的 _model_name() 在模型尚未
@@ -468,7 +519,7 @@ async def _embed_chunks_async(limit: int) -> Dict[str, int]:
         embedded = failed = 0
         # strict=True：`encode_text` 保证一条文本一个向量，长度不等说明任务坏了，
         # 宁可让任务报错，也不能悄悄少写几条（那会让它们永远没有向量）
-        for (chunk_id, _content), vec in zip(rows, vectors, strict=True):
+        for (chunk_id, _content, _heading_path), vec in zip(rows, vectors, strict=True):
             if not vec:
                 failed += 1
                 continue

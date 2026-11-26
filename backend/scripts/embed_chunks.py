@@ -153,16 +153,25 @@ async def run(args) -> int:
     # （脚本一份、任务一份），两份都要维护"只补缺的、四列齐全、
     # 模型名记实际加载的那个"这些不变量，迟早漂移。
     #
-    # 直接调用任务函数：Celery 任务的 `__call__` 会在**本进程内**执行，
-    # 不需要 worker 在跑 —— 脚本本来就是为了"没有 worker 时也能补"
-    # （与 `embed_cards.py:152-154` 同一条做法）。
+    # 直接调用任务的**内层协程**：Celery 任务的 `__call__` 会在**本进程内**执行，
+    # 不需要 worker 在跑 —— 脚本本来就是为了"没有 worker 时也能补"。
     #
-    # 脚本自己保留的两件事（不搬进任务）：
-    #   ① `--check` 只看不做；
-    #   ② 开始前/过程中的**内存安全线** —— 脚本是"人在旁边看着跑"的入口，
-    #      主动停比等 OOM 好；任务侧的内存约束由 `EmbeddingService`
-    #      自己的降级逻辑承担（降级时会记进 `embedding_model` 列）。
-    from app.tasks.embedding_tasks import embed_chunks as embed_chunks_task
+    # ⚠️ 2026-11-23（任务 B 实测）：原先这里是 `embed_chunks_task(take)`（调任务
+    # 对象）。那条路**从未跑通**：任务体是
+    # `with task_loop(...): run_async(_embed_chunks_async(...))`，而本脚本的
+    # `run()` **本身就是协程**（`asyncio.run(run(args))`），于是任务里的
+    # `loop.run_until_complete` 撞上"另一个 loop 正在跑"：
+    #
+    #     RuntimeError: Cannot run the event loop while another loop is running
+    #
+    # 症状极具误导性 —— 模型已经加载成功（日志打出 `模型已加载 BAAI/bge-m3 维度=1024`）、
+    # 内存也够，然后在一行向量都没写之前崩掉（与 docs/ai-audit-2026-11.md
+    # §12.6.1 路径③"待证：本机从未跑通"的记录一致）。
+    #
+    # 改法：直接 `await` 任务的**内层协程** —— 仍然是**同一份实现**
+    # （`_embed_chunks_async`，Beat 的 `backfill_embeddings` 也走它），只是不再
+    # 为它另起一个事件循环。**内存门槛 `MIN_FREE_GB_BEFORE` 一字未改。**
+    from app.tasks.embedding_tasks import _embed_chunks_async
 
     batch_size = max(1, args.batch_size)
     limit = args.limit or 10**9
@@ -171,7 +180,7 @@ async def run(args) -> int:
 
     while written < limit:
         take = min(batch_size, limit - written)
-        result = embed_chunks_task(take)
+        result = await _embed_chunks_async(take)
 
         if result["scanned"] == 0:
             break

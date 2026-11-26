@@ -22,7 +22,23 @@ class KnowledgeCardResponse(BaseModel):
 
     id: str
     user_id: str
-    note_id: str
+    #: 来源笔记 id。**可空**（2026-11-25，Y4：与 `QuizItemResponse` 同批的可空性对齐）。
+    #:
+    #: `knowledge_cards.note_id` 是 `nullable=True`（`models/knowledge_card.py:90`）：
+    #: 物理删除笔记时若勾选"提升核心卡片"，该列被置 NULL，卡片成为图谱里的**独立节点**
+    #: ——`api/cards.py:126-127` / `:159-164` 已经在按"独立卡片"这个语义填 `note_title`。
+    #:
+    #: 这里曾声明成必填 `str` ⇒ 只要该用户有**一张**这样的卡，`GET /cards` 的列表推导
+    #: （`api/cards.py:125` 手动 `model_validate`）就整批失败：不是跳过那一张，是
+    #: 卡片列表页打不开。真库 2026-11-25 实测 `note_id IS NULL` **0 行** ⇒ 今天零暴露，
+    #: 但列的 `PRAGMA notnull` 是 0，触发路径（提升核心卡片）在生产里存在。
+    note_id: Optional[str] = Field(
+        default=None,
+        description=(
+            "来源笔记 id；`null` = 独立/提升卡片（原笔记已物理删除，卡片保留为图谱节点），"
+            "不是「这张卡没有来源」。客户端应容忍 `null`。"
+        ),
+    )
     note_title: str = ""
     card_type: CardType
     title: str
@@ -67,8 +83,39 @@ class QuizItemResponse(BaseModel):
 
     id: str
     user_id: str
-    card_id: str
-    note_id: str
+    #: 来源知识卡片 id。**可空**（2026-11-25，Y4：与 `DueQuizResponse` 同批的契约修正）。
+    #:
+    #: `quiz_items.card_id` 自 2026-10-22 起 `nullable=True`（原因见
+    #: `models/quiz_item.py:88-102`）：重跑理解时 `shadow_promotion` 会把**别的笔记**
+    #: 引用本篇卡片的题目 `card_id` 置空（保留题目本身，只断掉指向即将被删卡片的链）。
+    #: 语义是"这道题的原卡片已被重建，链接失效"，**不是**"这道题没来源"。
+    #:
+    #: 历史缺陷（与 `review.py:DueQuizResponse.card_id` 同一形态）：这里曾声明成必填
+    #: `str` ⇒ `api/cards.py:411`（`/{note_id}/questions`）、`:484`（`/questions`）、
+    #: `:585`（`PUT /questions/{id}`）都是**手动** `model_validate`，pydantic 的
+    #: `ValidationError` 到不了 `RequestValidationError` 处理器，只能落到
+    #: `middleware/error_handler.py:180-192` 的兜底 422（`detail` 是**字符串**，
+    #: 与契约声明的数组形状还不一致）。无论 422 还是 500，**整页题目都打不开** ——
+    #: 不是跳过那一道题。
+    card_id: Optional[str] = Field(
+        default=None,
+        description=(
+            "来源知识卡片 id；`null` = 原卡片已被重建（链接失效），不是「这道题没有来源」。客户端应容忍 `null`。"
+        ),
+    )
+    #: 来源笔记 id。**可空**（与 `card_id` 同形态）。
+    #:
+    #: `quiz_items.note_id` 是 `nullable=True` + `ON DELETE SET NULL`
+    #: （`models/quiz_item.py:103-106`）：**物理删除笔记**时题目保留、只断掉指向笔记的链。
+    #: 声明成必填 `str` 会让上面三个接口里**任一道**这样的题把整页打成 422/500。
+    #: 真库 2026-11-25 实测 `note_id IS NULL` **0 行**，两列的 `PRAGMA notnull` 都是 0。
+    note_id: Optional[str] = Field(
+        default=None,
+        description=(
+            "来源笔记 id；`null` = 原笔记已被物理删除（题目保留、链接失效），"
+            "不是「这道题没有来源」。客户端应容忍 `null`。"
+        ),
+    )
     note_title: str = ""
     question_type: QuestionType
     difficulty: DifficultyLevel
@@ -366,35 +413,6 @@ class ExtensionGenerateResponse(BaseModel):
     parent_card_id: str
     extension_cards: List[KnowledgeCardResponse] = []
     message: str = ""
-
-
-class BlindSpotListResponse(BaseModel):
-    """盲点列表响应"""
-
-    items: List[KnowledgeCardResponse]
-    total: int
-    page: int
-    page_size: int
-
-
-class MasteryOverviewItem(BaseModel):
-    """掌握度概览单项"""
-
-    card_id: str
-    title: str
-    card_category: CardCategory
-    mastery_level: float
-    is_key_point: bool
-    is_difficulty: bool
-    review_count: int
-
-
-class MasteryOverviewResponse(BaseModel):
-    """掌握度概览响应"""
-
-    items: List[MasteryOverviewItem]
-    total: int
-    average_mastery: float
 
 
 # --- 卡片查重（阶段 5.1）---

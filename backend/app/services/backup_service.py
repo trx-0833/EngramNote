@@ -65,7 +65,8 @@ def verify_snapshot(db_file: Path) -> dict[str, Any]:
         counts: dict[str, Optional[int]] = {}
         for table in KEY_TABLES:
             try:
-                counts[table] = con.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]
+                # table 来自硬编码 KEY_TABLES 常量（:47），非用户输入
+                counts[table] = con.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]  # nosemgrep
             except sqlite3.Error:
                 counts[table] = None
         return {"integrity": integrity, "counts": counts}
@@ -106,7 +107,8 @@ def create_snapshot(
     escaped = str(target).replace("'", "''")
     source = sqlite3.connect(str(db_file))
     try:
-        source.execute(f"VACUUM INTO '{escaped}'")
+        # 路径单引号已转义；VACUUM 不接受绑定参数
+        source.execute(f"VACUUM INTO '{escaped}'")  # nosemgrep
     finally:
         source.close()
 
@@ -122,13 +124,15 @@ def create_snapshot(
                 "size_bytes": target.stat().st_size,
                 **info,
             },
-            ensure_ascii=False, indent=2,
+            ensure_ascii=False,
+            indent=2,
         ),
         encoding="utf-8",
     )
     logger.info(
         "数据库快照完成: %s | integrity=%s | %s",
-        target, info["integrity"],
+        target,
+        info["integrity"],
         " ".join(f"{k}={v}" for k, v in info["counts"].items()),
     )
     return target
@@ -143,10 +147,7 @@ def prune_snapshots(keep: int) -> list[str]:
     if keep <= 0 or not BACKUP_ROOT.exists():
         return []
 
-    candidates = [
-        d for d in BACKUP_ROOT.iterdir()
-        if d.is_dir() and (d / "engramnote.db").exists()
-    ]
+    candidates = [d for d in BACKUP_ROOT.iterdir() if d.is_dir() and (d / "engramnote.db").exists()]
     candidates.sort(key=lambda d: d.name, reverse=True)
 
     removed: list[str] = []
@@ -218,13 +219,15 @@ def run_scheduled_backup(label: str = "daily") -> dict[str, Any]:
 
         target = create_snapshot(db_file, label=label)
         info = verify_snapshot(target)
-        result.update({
-            "ok": info["integrity"] == "ok",
-            "snapshot": str(target),
-            "integrity": info["integrity"],
-            "counts": info["counts"],
-            "size_bytes": target.stat().st_size,
-        })
+        result.update(
+            {
+                "ok": info["integrity"] == "ok",
+                "snapshot": str(target),
+                "integrity": info["integrity"],
+                "counts": info["counts"],
+                "size_bytes": target.stat().st_size,
+            }
+        )
 
         keep = default_retention()
         if keep > 0:
@@ -243,6 +246,7 @@ def run_scheduled_backup(label: str = "daily") -> dict[str, Any]:
 # ---------------------------------------------------------------------------
 # 恢复演练（阶段 6.6：备份存在 ≠ 备份可用）
 # ---------------------------------------------------------------------------
+
 
 #: 演练时要核对的**深层一致性**（`verify_snapshot` 只做完整性 + 行数，不够）
 #:
@@ -284,7 +288,7 @@ def _check_fts_consistency(con: sqlite3.Connection) -> Optional[str]:
         con.execute("INSERT INTO chunks_fts(chunks_fts) VALUES('integrity-check')")
     except sqlite3.Error as exc:
         if "no such" in str(exc).lower():
-            return None   # 老快照没有 FTS 表 → 跳过
+            return None  # 老快照没有 FTS 表 → 跳过
         return f"FTS 索引结构损坏: {exc}"
     return None
 
@@ -302,7 +306,7 @@ def _check_orphan_review_states(con: sqlite3.Connection) -> Optional[str]:
             "(SELECT 1 FROM knowledge_cards kc WHERE kc.id = rs.item_id)"
         ).fetchone()[0]
     except sqlite3.Error:
-        return None   # 表不存在 → 老快照，跳过
+        return None  # 表不存在 → 老快照，跳过
     if orphans:
         return f"存在 {orphans} 条指向已删除卡片的复习进度（孤儿行）"
     return None
@@ -364,9 +368,7 @@ def inspect_snapshot(db_file: Path, *, allow_write: bool = False) -> dict[str, A
         try:
             violations = con.execute("PRAGMA foreign_key_check").fetchall()
             if violations:
-                warnings.append(
-                    f"外键违规 {len(violations)} 处（悬挂引用策略下可能有意的，需人工确认）"
-                )
+                warnings.append(f"外键违规 {len(violations)} 处（悬挂引用策略下可能有意的，需人工确认）")
         except sqlite3.Error as exc:
             warnings.append(f"外键检查失败: {exc}")
 
@@ -383,8 +385,7 @@ def inspect_snapshot(db_file: Path, *, allow_write: bool = False) -> dict[str, A
         # 3. 真的查一次（跨表 JOIN）：验证这份文件不只能过校验，还能被使用
         try:
             con.execute(
-                "SELECT kc.id, kc.title FROM knowledge_cards kc "
-                "JOIN users u ON u.id = kc.user_id LIMIT 1"
+                "SELECT kc.id, kc.title FROM knowledge_cards kc JOIN users u ON u.id = kc.user_id LIMIT 1"
             ).fetchall()
         except sqlite3.Error as exc:
             problems.append(f"实际查询失败（备份可能不可用）: {exc}")
@@ -392,7 +393,8 @@ def inspect_snapshot(db_file: Path, *, allow_write: bool = False) -> dict[str, A
         counts: dict[str, Optional[int]] = {}
         for table in KEY_TABLES:
             try:
-                counts[table] = con.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]
+                # table 来自硬编码 KEY_TABLES 常量（:47），非用户输入
+                counts[table] = con.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]  # nosemgrep
             except sqlite3.Error:
                 counts[table] = None
                 problems.append(f"关键表缺失: {table}")
@@ -446,8 +448,14 @@ def run_restore_drill(
           "counts": {...}, "live_counts": {...}, "deltas": {...}}`
     """
     result: dict[str, Any] = {
-        "ok": False, "snapshot": None, "reason": None,
-        "problems": [], "warnings": [], "counts": {}, "live_counts": {}, "deltas": {},
+        "ok": False,
+        "snapshot": None,
+        "reason": None,
+        "problems": [],
+        "warnings": [],
+        "counts": {},
+        "live_counts": {},
+        "deltas": {},
     }
 
     if snapshot is None:
@@ -517,8 +525,66 @@ def run_restore_drill(
 
 
 __all__ = [
-    "BACKUP_ROOT", "DEFAULT_DB",
-    "create_snapshot", "verify_snapshot", "prune_snapshots",
-    "list_snapshots", "resolve_db_path", "run_scheduled_backup",
-    "inspect_snapshot", "run_restore_drill",
+    "BACKUP_ROOT",
+    "DEFAULT_DB",
+    "create_snapshot",
+    "verify_snapshot",
+    "prune_snapshots",
+    "list_snapshots",
+    "resolve_db_path",
+    "run_scheduled_backup",
+    "inspect_snapshot",
+    "run_restore_drill",
 ]
+
+
+# ---------------------------------------------------------------------------
+# 只读状态汇总（2026-11-19，设置页「数据」组的备份状态行）
+#
+# 刻意放在这个文件而不是 API 层：状态的全部事实都住在快照产物里
+# （目录名前缀的时间戳、`_verify.json` 的校验结果），搬去 API 层就要
+# 重复"怎么从产物里读出最近一次成功备份"这套解析逻辑。
+# ---------------------------------------------------------------------------
+
+#: 快照目录名前缀的格式（与 `create_snapshot` 的 `stamp` 同一处定义）
+_STAMP_FORMAT = "%Y%m%d-%H%M%S"
+
+
+def status_summary() -> dict[str, Any]:
+    """汇总备份状态（只读，绝不写任何文件）
+
+    Returns:
+        `{"backup_dir": str, "snapshot_count": int, "total_size_bytes": int,
+          "last_success_at": str|None, "retention_keep": int}`
+
+    `last_success_at` 取**最近一份** `integrity == "ok"` 的快照：
+    `list_snapshots` 已按目录名（时间戳前缀）倒序，所以顺序扫到第一个
+    ok 的就是最近成功。完整性不是 ok 的快照**不更新**这个时间 ——
+    "静默损坏的备份比没有备份更危险"，把它的落盘时间当"上次成功"
+    会给人错误的安全感。
+    """
+    snapshots = list_snapshots()
+    with_db = [s for s in snapshots if s.get("has_db")]
+    total = sum(int(s.get("size_bytes") or 0) for s in with_db)
+
+    last_success: Optional[datetime] = None
+    for item in with_db:
+        if item.get("integrity") != "ok":
+            continue
+        # `_verify.json` 里的 created_at 与目录名前缀是同一来源；
+        # 旧快照可能没有校验记录（目录名仍在），两处都试一遍。
+        stamp = item.get("created_at") or item.get("name", "")[:15]
+        try:
+            parsed = datetime.strptime(str(stamp), _STAMP_FORMAT)
+        except ValueError:
+            continue
+        last_success = parsed
+        break
+
+    return {
+        "backup_dir": str(BACKUP_ROOT),
+        "snapshot_count": len(with_db),
+        "total_size_bytes": total,
+        "last_success_at": (last_success.strftime("%Y-%m-%dT%H:%M:%S") if last_success else None),
+        "retention_keep": default_retention(),
+    }

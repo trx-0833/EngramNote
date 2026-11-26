@@ -38,6 +38,7 @@ from ..models.knowledge_card import KnowledgeCard
 from ..models.quiz_item import QuizItem
 from ..models.review_log import ReviewLog
 from ..models.note_annotation import NoteAnnotation
+from ..utils.insert_order import newest_first
 from ..schemas.note import NoteUpdateRequest
 from ..services.storage_service import (
     delete_file,
@@ -113,7 +114,13 @@ async def get_notes_list(
     total = (await db.execute(count_query)).scalar() or 0
 
     # 分页查询：按创建时间倒序，最新笔记在前
-    query = query.order_by(Note.created_at.desc()).offset((page - 1) * page_size).limit(page_size)
+    #
+    # ⚠️ 分页必须**全序**：本机 Windows 时钟粒度约 15.6ms，连着建的两篇笔记
+    # `created_at` 可以逐字节相同，而并列行的先后**没有任何承诺** —— 实测当前
+    # 查询计划给出的恰好是「最旧在前」（临时 B 树按 rowid 升序输出并列行），
+    # 也就是第 1 页显示的是最旧的笔记；计划一变还会跨页重复/漏行。
+    # `rowid` 是插入序，见 `utils.insert_order`。
+    query = query.order_by(*newest_first(Note.created_at)).offset((page - 1) * page_size).limit(page_size)
     result = await db.execute(query)
     notes = list(result.scalars().all())
 
@@ -634,8 +641,40 @@ async def purge_note(db: AsyncSession, note: Note, promote_key_cards: bool = Fal
     #
     # 只清**即将被删除的卡片**：被提升的核心卡片不在 `card_ids` 里，历史照旧保留
     # （`tests/test_purge_card_review_logs.py` 有正反两条判据）。
+    #
+    # 2026-11 审计 01-M5：跨笔记题目可以引用本笔记的卡片——按 card_id 无差别删
+    # 会把**别的笔记**的复习历史一并删掉。与重跑路径（api/understanding.py 的
+    # 置空保留）对齐：属于本笔记的行删除；跨笔记/无归属（note_id IS NOT 本笔记，
+    # NULL 视为别处，与 `IS NOT` 的空安全语义一致）的行置 card_id=None 保留。
     if card_ids:
-        await db.execute(sql_delete(ReviewLog).where(ReviewLog.card_id.in_(card_ids)))
+        await db.execute(
+            sql_update(ReviewLog)
+            .where(ReviewLog.card_id.in_(card_ids), ReviewLog.note_id.isnot(note_id))
+            .values(card_id=None)
+        )
+        await db.execute(
+            sql_delete(ReviewLog).where(
+                ReviewLog.card_id.in_(card_ids),
+                ReviewLog.note_id == note_id,
+            )
+        )
+
+    # ---- 3.7 删除对应复习状态（2026-11 审计 01-M2）----
+    #
+    # ⚠️ review_states 无外键约束，purge 与重跑此前从不清理它们 → 孤儿状态
+    # 永久计入 due 计数（count_due_cards 此前也不 join 过滤），用户看到的
+    # "到期卡片总数"只增不减。提升的核心卡片不在 card_ids 里，状态照旧保留。
+    from ..models.review_state import ITEM_TYPE_CARD, ITEM_TYPE_QUIZ, ReviewState
+
+    if quiz_ids or card_ids:
+        await db.execute(
+            sql_delete(ReviewState).where(
+                or_(
+                    (ReviewState.item_type == ITEM_TYPE_QUIZ) & ReviewState.item_id.in_(quiz_ids),
+                    (ReviewState.item_type == ITEM_TYPE_CARD) & ReviewState.item_id.in_(card_ids),
+                )
+            )
+        )
 
     # ---- 4. 删除剩余卡片行：CardRelation 由 FK SET NULL 自动悬挂，绝不级联删除 ----
     if card_ids:
@@ -1086,7 +1125,9 @@ async def get_annotations(
     )
     if view_mode:
         query = query.where(NoteAnnotation.view_mode == view_mode)
-    query = query.order_by(NoteAnnotation.created_at.desc())
+    # 展示序：同一刻度内写的两条批注（用户连着划两次高亮）`created_at` 可能相同，
+    # 按 rowid（插入序）tiebreak 才不会让批注列表每次刷新换顺序
+    query = query.order_by(*newest_first(NoteAnnotation.created_at))
     result = await db.execute(query)
     return result.scalars().all()
 

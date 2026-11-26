@@ -1,0 +1,19 @@
+{
+  "case_id": "rag-stream-refusal-with-citation",
+  "content": "根据您提供的参考资料，**其中并未包含示例水电站调速器的具体型号信息**。\n\n参考资料[5]《示例水电站调速器系统运行技术标准》目前只提供了以下内容：\n- 标准的适用范围；\n- 规范性引用文件（如 DL/T 792、DL/T 563 等）；\n- 操作术语和定义（调速器、PCC、液压系统等）。\n\n该片段没有涉及“设备概述”中关于调速器型号、厂家、主要技术参数的描述，因此无法从现有资料中确认示例水电站调速器的型号。\n\n**建议您通过以下途径获取准确型号：**\n1. 查阅《示例水电站调速器系统运行技术标准》完整版中的“设备概述”章节；\n2. 查看调速器设备铭牌或厂家技术说明书；\n3. 查阅电站设备台账或竣工资料。\n\n> 补充说明：以下为一般性知识，并非来自参考资料——水电站调速器常见型号包括 GLT 系列、WT 系列、SAFR 系列等，但不同电站、不同机组厂家配置不同，不能据此推断示例水电站的具体型号。",
+  "extra": {
+    "question": "示例水电站调速器型号是多少？",
+    "retrieval_status": "full_vector",
+    "source_count": 5,
+    "status": "ok"
+  },
+  "finish_reason": "stop",
+  "latency_ms": null,
+  "messages_digest": "",
+  "model": "(见 llm_calls scene=rag_answer_stream)",
+  "provenance": "db:qa_turns@2026-11-14 13:32:59.621158",
+  "provider": "deepseek",
+  "recorded_at": "2026-11-14 13:32:59.621158",
+  "scene": "rag_answer_stream",
+  "usage": {}
+}

@@ -41,13 +41,13 @@ from app.services.markdown_segmenter import (
 def _real_markdown_files() -> list[str]:
     """真实资料库里的 markdown（CI 上通常为空）"""
     backend = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    return sorted(glob.glob(os.path.join(backend, "data", "storage", "**", "*.md"),
-                            recursive=True))
+    return sorted(glob.glob(os.path.join(backend, "data", "storage", "**", "*.md"), recursive=True))
 
 
 # ---------------------------------------------------------------------------
 # 不变量
 # ---------------------------------------------------------------------------
+
 
 class TestOffsetInvariant:
     """`text[char_start:char_end] == content`"""
@@ -58,7 +58,7 @@ class TestOffsetInvariant:
 
 ## 1.1 适用范围
 
-本标准适用于拉哇水电站。
+本标准适用于示例水电站。
 
 - 第一项
 - 第二项
@@ -81,22 +81,20 @@ print("hello")
 
     def test_offsets_slice_exactly(self):
         for seg in segment_with_offsets(self.DOC, 200):
-            assert self.DOC[seg.char_start:seg.char_end] == seg.content
+            assert self.DOC[seg.char_start : seg.char_end] == seg.content
 
     def test_offsets_slice_exactly_at_many_limits(self):
         """多种 limit 下都必须成立（limit 会改变分段边界）"""
         for limit in (10, 30, 60, 120, 300, 1000):
             for seg in segment_with_offsets(self.DOC, limit):
-                assert self.DOC[seg.char_start:seg.char_end] == seg.content, (
-                    f"limit={limit} 时不变量被破坏"
-                )
+                assert self.DOC[seg.char_start : seg.char_end] == seg.content, f"limit={limit} 时不变量被破坏"
 
     def test_offsets_slice_exactly_with_overlap(self):
         """overlap 只能让区间变长，不能让内容与区间错位"""
         for limit in (40, 100, 300):
             for ov in (1, 2, 3):
                 for seg in segment_with_offsets(self.DOC, limit, overlap_blocks=ov):
-                    assert self.DOC[seg.char_start:seg.char_end] == seg.content, (
+                    assert self.DOC[seg.char_start : seg.char_end] == seg.content, (
                         f"limit={limit} overlap={ov} 时不变量被破坏"
                     )
 
@@ -109,9 +107,7 @@ print("hello")
         segs = segment_with_offsets(self.DOC, 80)
         assert segs, "未产出任何分段"
         for prev, cur in zip(segs, segs[1:], strict=False):
-            assert cur.char_start >= prev.char_start, (
-                f"分段区间出现回退: {cur.char_start} < {prev.char_start}"
-            )
+            assert cur.char_start >= prev.char_start, f"分段区间出现回退: {cur.char_start} < {prev.char_start}"
             assert cur.char_end > cur.char_start, "空区间"
 
     def test_segments_cover_the_document(self):
@@ -120,7 +116,7 @@ print("hello")
         只测不变量会漏掉"整段被丢掉"这类缺陷（丢掉的部分不违反不变量）。
         """
         segs = segment_with_offsets(self.DOC, 120)
-        covered = "".join(self.DOC[s.char_start:s.char_end] for s in segs)
+        covered = "".join(self.DOC[s.char_start : s.char_end] for s in segs)
         for block in split_markdown_blocks(self.DOC):
             assert block[:20] in covered, f"块未被任何分段覆盖: {block[:20]!r}"
 
@@ -144,16 +140,12 @@ class TestOffsetInvariantOnRealCorpus:
                 for overlap in (0, 1):
                     for seg in segment_with_offsets(text, limit, overlap_blocks=overlap):
                         total += 1
-                        if text[seg.char_start:seg.char_end] != seg.content:
+                        if text[seg.char_start : seg.char_end] != seg.content:
                             violations.append(
-                                f"{os.path.basename(path)} limit={limit} "
-                                f"overlap={overlap} start={seg.char_start}"
+                                f"{os.path.basename(path)} limit={limit} overlap={overlap} start={seg.char_start}"
                             )
         assert total > 0, "未扫描到任何分段（资料库为空？）"
-        assert not violations, (
-            f"{len(violations)}/{total} 个分段违反不变量 "
-            f"（前 3 例: {violations[:3]}）"
-        )
+        assert not violations, f"{len(violations)}/{total} 个分段违反不变量 （前 3 例: {violations[:3]}）"
 
     def test_no_content_is_silently_dropped(self):
         """**内容覆盖率**：分段不得静默丢弃原文
@@ -171,18 +163,14 @@ class TestOffsetInvariantOnRealCorpus:
             segs = segment_with_offsets(text, 1200)
             covered = sum(s.char_end - s.char_start for s in segs)
             if covered < len(text) * 0.98:
-                losses.append(
-                    f"{os.path.basename(path)}: {covered}/{len(text)} "
-                    f"({covered / len(text):.0%})"
-                )
-        assert not losses, (
-            f"{len(losses)} 个文件的分段覆盖率低于 98%（内容被静默丢弃）: {losses[:3]}"
-        )
+                losses.append(f"{os.path.basename(path)}: {covered}/{len(text)} ({covered / len(text):.0%})")
+        assert not losses, f"{len(losses)} 个文件的分段覆盖率低于 98%（内容被静默丢弃）: {losses[:3]}"
 
 
 # ---------------------------------------------------------------------------
 # 结构原子性
 # ---------------------------------------------------------------------------
+
 
 class TestBlockAtomicity:
     """结构块不得被从中间切断（这是 `markdown_segmenter` 的立身之本）"""
@@ -193,9 +181,7 @@ class TestBlockAtomicity:
         for seg in segment_with_offsets(doc, 400):
             # 每段的表格行数必须是 0 或完整 4 行，不能是 1~3 行
             table_rows = [ln for ln in seg.content.split("\n") if ln.strip().startswith("|")]
-            assert len(table_rows) in (0, 4), (
-                f"表格被切断成 {len(table_rows)} 行: {table_rows}"
-            )
+            assert len(table_rows) in (0, 4), f"表格被切断成 {len(table_rows)} 行: {table_rows}"
 
     def test_code_fence_is_not_split(self):
         code = "```python\nx = 1\ny = 2\nprint(x + y)\n```"
@@ -220,13 +206,11 @@ class TestBlockAtomicity:
 
         assert len(segs) > 1, "超长段落未被拆分"
         for seg in segs:
-            assert doc[seg.char_start:seg.char_end] == seg.content
+            assert doc[seg.char_start : seg.char_end] == seg.content
 
         # 内容不丢：所有分段的长度之和必须覆盖整篇（分段之间不重叠）
         covered = sum(s.char_end - s.char_start for s in segs)
-        assert covered >= len(doc) * 0.99, (
-            f"分段只覆盖了 {covered}/{len(doc)} 字符 —— 有内容被静默丢弃"
-        )
+        assert covered >= len(doc) * 0.99, f"分段只覆盖了 {covered}/{len(doc)} 字符 —— 有内容被静默丢弃"
 
     def test_oversized_paragraph_shorter_than_its_sentences(self):
         """整篇就是一句超长无标点文本时仍不得丢内容（退化为硬切）"""
@@ -234,13 +218,14 @@ class TestBlockAtomicity:
         segs = segment_with_offsets(doc, 100)
         assert segs, "未产出分段"
         for seg in segs:
-            assert doc[seg.char_start:seg.char_end] == seg.content
+            assert doc[seg.char_start : seg.char_end] == seg.content
         assert sum(s.char_end - s.char_start for s in segs) == len(doc)
 
 
 # ---------------------------------------------------------------------------
 # 标题路径
 # ---------------------------------------------------------------------------
+
 
 class TestHeadingPath:
     """`heading_path` 用于告诉用户"这段话出自哪一节"，并在前端显示面包屑"""
@@ -251,21 +236,15 @@ class TestHeadingPath:
         paths = [s.heading_path for s in segs]
         assert any(p == "第一章" for p in paths), f"缺少一级路径: {paths}"
         assert any(p == "第一章 > 1.2 保护配置" for p in paths), f"缺少二级路径: {paths}"
-        assert any(p == "第一章 > 1.2 保护配置 > 1.2.1 双重化" for p in paths), (
-            f"缺少三级路径: {paths}"
-        )
+        assert any(p == "第一章 > 1.2 保护配置 > 1.2.1 双重化" for p in paths), f"缺少三级路径: {paths}"
 
     def test_sibling_heading_pops_the_stack(self):
         """遇到同级标题必须弹出上一节，不能串成 "第一章 > 1.2 > 1.3\""""
         doc = "# 第一章\n\n## 1.2 甲\n\n内容甲。\n\n## 1.3 乙\n\n内容乙。"
         segs = segment_with_offsets(doc, 15)
         paths = [s.heading_path for s in segs]
-        assert "第一章 > 1.3 乙" in paths, (
-            f"同级标题未弹出上一节，路径错误: {paths}"
-        )
-        assert not any("1.2 甲 > 1.3 乙" in p for p in paths), (
-            f"同级标题被串成了层级: {paths}"
-        )
+        assert "第一章 > 1.3 乙" in paths, f"同级标题未弹出上一节，路径错误: {paths}"
+        assert not any("1.2 甲 > 1.3 乙" in p for p in paths), f"同级标题被串成了层级: {paths}"
 
     def test_heading_in_code_fence_is_not_a_heading(self):
         """围栏代码块里的 `#` 行不是标题
@@ -276,9 +255,7 @@ class TestHeadingPath:
         doc = "```python\n# 这不是标题\nx = 1\n```\n\n正文。"
         segs = segment_with_offsets(doc, 20)
         for seg in segs:
-            assert "这不是标题" not in seg.heading_path, (
-                f"代码块内的 # 行被当成了标题: {seg.heading_path!r}"
-            )
+            assert "这不是标题" not in seg.heading_path, f"代码块内的 # 行被当成了标题: {seg.heading_path!r}"
 
     def test_heading_path_present_as_dict(self):
         """`as_dict()` 必须带上全部定位字段（API 层要序列化它们）
@@ -289,8 +266,13 @@ class TestHeadingPath:
         seg = segment_with_offsets("# 标题\n\n正文。", 100)[0]
         d = seg.as_dict()
         assert set(d) == {
-            "content", "char_start", "char_end", "heading_path", "block_index",
-            "line_start", "line_end",
+            "content",
+            "char_start",
+            "char_end",
+            "heading_path",
+            "block_index",
+            "line_start",
+            "line_end",
         }
         assert d["char_start"] == 0
         assert d["line_start"] == 0
@@ -305,13 +287,12 @@ class TestHeadingPath:
         lines = doc.split("\n")
         for limit in (5, 12, 40, 500):
             for seg in segment_with_offsets(doc, limit):
-                assert doc[seg.char_start:seg.char_end] == seg.content
+                assert doc[seg.char_start : seg.char_end] == seg.content
                 # 区间首字符必须确实落在 line_start 行内
-                line_begin = sum(len(x) + 1 for x in lines[:seg.line_start])
+                line_begin = sum(len(x) + 1 for x in lines[: seg.line_start])
                 line_end = line_begin + len(lines[seg.line_start])
                 assert line_begin <= seg.char_start <= line_end, (
-                    f"limit={limit} char_start={seg.char_start} 不在 "
-                    f"line_start={seg.line_start} 范围内"
+                    f"limit={limit} char_start={seg.char_start} 不在 line_start={seg.line_start} 范围内"
                 )
                 assert seg.line_start <= seg.line_end
 
@@ -320,8 +301,8 @@ class TestHeadingPath:
 # overlap
 # ---------------------------------------------------------------------------
 
-class TestOverlap:
 
+class TestOverlap:
     def test_overlap_region_is_shared_between_neighbours(self):
         """开启 overlap 后相邻段必须真的重叠（否则参数没生效）"""
         doc = "\n\n".join(f"第{i}段内容文字。" for i in range(20))
@@ -329,10 +310,7 @@ class TestOverlap:
         with_ov = segment_with_offsets(doc, 60, overlap_blocks=1)
 
         assert len(with_ov) >= len(plain) - 1
-        overlapped = sum(
-            1 for a, b in zip(with_ov, with_ov[1:], strict=False)
-            if b.char_start < a.char_end
-        )
+        overlapped = sum(1 for a, b in zip(with_ov, with_ov[1:], strict=False) if b.char_start < a.char_end)
         assert overlapped > 0, "overlap_blocks=1 时相邻段没有任何重叠"
 
     def test_overlap_does_not_exceed_limit_wildly(self):
@@ -340,17 +318,15 @@ class TestOverlap:
         doc = "\n\n".join(f"第{i}段内容文字。" for i in range(30))
         limit = 80
         for seg in segment_with_offsets(doc, limit, overlap_blocks=1):
-            assert len(seg.content) <= limit * 3, (
-                f"分段被 overlap 撑到 {len(seg.content)}，limit={limit}"
-            )
+            assert len(seg.content) <= limit * 3, f"分段被 overlap 撑到 {len(seg.content)}，limit={limit}"
 
 
 # ---------------------------------------------------------------------------
 # 边界与随机
 # ---------------------------------------------------------------------------
 
-class TestEdgeCases:
 
+class TestEdgeCases:
     def test_empty_and_whitespace(self):
         assert segment_with_offsets("", 100) == []
         assert segment_with_offsets("   \n\n  ", 100) == []
@@ -391,7 +367,7 @@ class TestEdgeCases:
             doc = "\n\n".join(blocks)
             for limit in (15, 40, 100):
                 for seg in segment_with_offsets(doc, limit, overlap_blocks=rng.randint(0, 2)):
-                    assert doc[seg.char_start:seg.char_end] == seg.content, (
+                    assert doc[seg.char_start : seg.char_end] == seg.content, (
                         f"trial={trial} limit={limit} 不变量被破坏"
                     )
 
@@ -400,11 +376,11 @@ class TestEdgeCases:
 # 检索 chunk 契约（阶段 2.1 接线的关键约束）
 # ---------------------------------------------------------------------------
 
+
 class TestRetrievalChunkContract:
     """`to_retrieval_chunks` 的字段契约，以及两个调用点的分块一致性"""
 
-    DOC = ("# 第一章\n\n引言段落。\n\n## 1.1 甲\n\n甲的内容。\n\n"
-           "## 1.2 乙\n\n乙的内容。\n\n重复段落。\n\n重复段落。\n")
+    DOC = "# 第一章\n\n引言段落。\n\n## 1.1 甲\n\n甲的内容。\n\n## 1.2 乙\n\n乙的内容。\n\n重复段落。\n\n重复段落。\n"
 
     def test_field_shape_is_backward_compatible(self):
         """字段必须与已被取代的 `split_into_chunks` 逐字段兼容
@@ -417,8 +393,14 @@ class TestRetrievalChunkContract:
         assert chunks, "未产出 chunk"
         for c in chunks:
             assert set(c) == {
-                "index", "content", "start_line", "end_line",
-                "char_start", "char_end", "char_count", "heading_context",
+                "index",
+                "content",
+                "start_line",
+                "end_line",
+                "char_start",
+                "char_end",
+                "char_count",
+                "heading_context",
             }
             assert c["char_count"] == len(c["content"])
             assert c["char_end"] - c["char_start"] == len(c["content"])
@@ -427,9 +409,7 @@ class TestRetrievalChunkContract:
         """转换层不得破坏不变量（这一层曾经写错过一次）"""
         for limit in (20, 40, 100, 800):
             for c in to_retrieval_chunks(segment_with_offsets(self.DOC, limit)):
-                assert self.DOC[c["char_start"]:c["char_end"]] == c["content"], (
-                    f"limit={limit} 转换后不变量被破坏"
-                )
+                assert self.DOC[c["char_start"] : c["char_end"]] == c["content"], f"limit={limit} 转换后不变量被破坏"
 
     def test_index_is_sequential(self):
         """`index` 必须是 0..n-1（`block_index` 靠它定位）"""
@@ -458,8 +438,9 @@ class TestRetrievalChunkContract:
         clean_side = to_retrieval_chunks(segment_with_offsets(self.DOC, chunk_size))
 
         assert [c["content"] for c in retrieval_side] == [c["content"] for c in clean_side]
-        assert [(c["start_line"], c["end_line"]) for c in retrieval_side] == \
-               [(c["start_line"], c["end_line"]) for c in clean_side]
+        assert [(c["start_line"], c["end_line"]) for c in retrieval_side] == [
+            (c["start_line"], c["end_line"]) for c in clean_side
+        ]
 
         # 并且重复检测用的 block_index 必须能在这套 chunk 里找到
         dups = find_duplicates_lightweight(retrieval_side)
@@ -478,12 +459,13 @@ class TestRetrievalChunkContract:
         assert len(by_index) == len(chunks), "index 有重复"
         for idx, c in by_index.items():
             assert c["index"] == idx
-            assert self.DOC[c["char_start"]:c["char_end"]] == c["content"]
+            assert self.DOC[c["char_start"] : c["char_end"]] == c["content"]
 
 
 # ---------------------------------------------------------------------------
 # 与既有 API 的一致性
 # ---------------------------------------------------------------------------
+
 
 class TestCompatibilityWithExistingApi:
     """既有两个 API 的行为不得因本次新增而改变（它们在 LLM 抽取路径上）"""
@@ -517,6 +499,7 @@ class TestCompatibilityWithExistingApi:
 # `copy_stats.total_blocks` 必须与 `metadata.total_chunks` 一致
 # ---------------------------------------------------------------------------
 
+
 class TestCopyStatsTotalBlocks:
     """2026-10-21 修：真实用户走查发现一篇 6 块的笔记里
 
@@ -531,9 +514,7 @@ class TestCopyStatsTotalBlocks:
     界面「总分块: 6」读的是 `total_chunks`，所以用户看不出 —— 接口在说谎。
     """
 
-    DOC = "\n\n".join(
-        f"## 章节 {i}\n\n这是第 {i} 段正文，用来产生多个分块。" * 3 for i in range(1, 7)
-    )
+    DOC = "\n\n".join(f"## 章节 {i}\n\n这是第 {i} 段正文，用来产生多个分块。" * 3 for i in range(1, 7))
 
     def test_no_duplicates_still_reports_total_blocks(self):
         """核心回归：**没有重复块**时也必须报出真实块数"""
@@ -541,8 +522,7 @@ class TestCopyStatsTotalBlocks:
 
         _, stats = generate_clean_copy(self.DOC, self.DOC, [], total_blocks=6)
         assert stats["total_blocks"] == 6, (
-            f"无重复块时 total_blocks 又变成 {stats['total_blocks']} 了 —— "
-            "这正是本次修的 bug"
+            f"无重复块时 total_blocks 又变成 {stats['total_blocks']} 了 —— 这正是本次修的 bug"
         )
         assert stats["duplicate_blocks_marked"] == 0
 
@@ -551,7 +531,9 @@ class TestCopyStatsTotalBlocks:
         from app.services.cleaning_service import generate_clean_copy
 
         _, stats = generate_clean_copy(
-            self.DOC, self.DOC, [{"block_index": 1, "duplicate_of": 0, "similarity": 0.9}],
+            self.DOC,
+            self.DOC,
+            [{"block_index": 1, "duplicate_of": 0, "similarity": 0.9}],
             total_blocks=42,
         )
         assert stats["total_blocks"] == 42, "内部重新分块不该覆盖调用方给的权威值"
@@ -561,9 +543,7 @@ class TestCopyStatsTotalBlocks:
         from app.config import get_settings
         from app.services.cleaning_service import generate_clean_copy
 
-        _, stats = generate_clean_copy(
-            self.DOC, self.DOC, [{"block_index": 1, "duplicate_of": 0, "similarity": 0.9}]
-        )
+        _, stats = generate_clean_copy(self.DOC, self.DOC, [{"block_index": 1, "duplicate_of": 0, "similarity": 0.9}])
         expected = len(to_retrieval_chunks(segment_with_offsets(self.DOC, get_settings().chunk_size)))
         assert stats["total_blocks"] == expected
 
@@ -583,10 +563,7 @@ class TestCopyStatsTotalBlocks:
         import re as _re
         from pathlib import Path
 
-        src = (
-            Path(__file__).resolve().parents[1] / "app" / "tasks" / "clean_tasks.py"
-        ).read_text(encoding="utf-8")
+        src = (Path(__file__).resolve().parents[1] / "app" / "tasks" / "clean_tasks.py").read_text(encoding="utf-8")
         assert _re.search(r"generate_clean_copy\([^)]*total_blocks\s*=", src, _re.S), (
-            "clean_tasks.py 调用 generate_clean_copy 时没有传 total_blocks —— "
-            "copy_stats.total_blocks 会重新退化成 0"
+            "clean_tasks.py 调用 generate_clean_copy 时没有传 total_blocks —— copy_stats.total_blocks 会重新退化成 0"
         )

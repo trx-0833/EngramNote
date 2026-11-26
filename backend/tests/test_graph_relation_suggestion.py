@@ -148,8 +148,7 @@ class TestNoteGranularity:
         )
         await _suggest(test_db)
         assert ("c1", "c2") in await _pairs(test_db), (
-            "同笔记跨章节的卡片对被丢掉了 —— 实测它占被丢弃对的 89.5%，"
-            "且相似度中位比跨笔记还高"
+            "同笔记跨章节的卡片对被丢掉了 —— 实测它占被丢弃对的 89.5%，且相似度中位比跨笔记还高"
         )
 
     @pytest.mark.asyncio
@@ -204,9 +203,7 @@ class TestNoteGranularity:
         )
         await _suggest(test_db)
         pairs = await _pairs(test_db)
-        assert ("c1", "c2") not in pairs, (
-            f"跨笔记对（相似度 {sim:.3f}）被建边了 —— 那一段实测只有 58%"
-        )
+        assert ("c1", "c2") not in pairs, f"跨笔记对（相似度 {sim:.3f}）被建边了 —— 那一段实测只有 58%"
         assert ("c1", "c3") in pairs, "同笔记的对照对没建边 —— 上面的断言可能只是'什么都没建'"
 
     @pytest.mark.asyncio
@@ -224,9 +221,7 @@ class TestNoteGranularity:
             vectors={"甲": _vec(0), "乙": _vec(36)},  # cos 36° ≈ 0.809
         )
         await _suggest(test_db)
-        assert ("c1", "c2") in await _pairs(test_db), (
-            "跨笔记 0.809 被跳过了 —— 那一段实测 83%，与 0.85 以上同档"
-        )
+        assert ("c1", "c2") in await _pairs(test_db), "跨笔记 0.809 被跳过了 —— 那一段实测 83%，与 0.85 以上同档"
 
 
 class TestTopKSelection:
@@ -270,9 +265,7 @@ class TestTopKSelection:
             vectors={"甲": _vec(0), "乙": _vec(50)},
         )
         await _suggest(test_db)
-        assert await _pairs(test_db) == set(), (
-            f"相似度 {sim:.3f} 的卡片对被建边了 —— 那一段盲判精确率只有 10%"
-        )
+        assert await _pairs(test_db) == set(), f"相似度 {sim:.3f} 的卡片对被建边了 —— 那一段盲判精确率只有 10%"
 
     @pytest.mark.asyncio
     async def test_high_band_creates_edge(self, test_db):
@@ -378,8 +371,7 @@ class TestTopKSelection:
         async with test_db() as session:
             rows = (await session.execute(select(CardRelation))).scalars().all()
             assert len(rows) == 1, (
-                f"被拒过的卡片对又被建议了一次："
-                f"{[(r.card_id_1, r.card_id_2, r.status) for r in rows]}"
+                f"被拒过的卡片对又被建议了一次：{[(r.card_id_1, r.card_id_2, r.status) for r in rows]}"
             )
             assert rows[0].status == RelationStatus.rejected, "原来那条 rejected 行被改动了"
 
@@ -437,7 +429,11 @@ class TestVectorSourcing:
     async def test_no_embeddings_at_all_raises_actionable_error(self, test_db):
         """★ 卡片有、但**一条向量都没有** → 报错，而不是静默返回 0
 
-        静默返回 0 会让用户以为"没有相关卡片"。报错信息里必须给出补向量的办法。
+        静默返回 0 会让用户以为"没有相关卡片"。报错必须告诉用户**下一步**：
+        2026-11 审计 02 §4.1 之后，新文案告知"后台会自动补齐、稍后再试"
+        （Beat 每 30 分钟 backfill），且**不得**再包含开发者指令——
+        旧文案「请先运行 python backend/scripts/embed_cards.py」正是
+        用户手写吐槽第 6 条的残留。
         """
         from app.services.graph_service import GraphSuggestionError
 
@@ -448,9 +444,10 @@ class TestVectorSourcing:
         )
         with pytest.raises(GraphSuggestionError) as exc:
             await _suggest(test_db)
-        assert "embed_cards" in str(exc.value), (
-            f"报错信息没告诉用户怎么补向量：{exc.value}"
+        assert "自动补齐" in str(exc.value) and "稍后再试" in str(exc.value), (
+            f"报错信息没告诉用户接下来会发生什么：{exc.value}"
         )
+        assert "python" not in str(exc.value), f"报错信息不得包含开发者指令（审计 02 想法 #6 残留）：{exc.value}"
 
     @pytest.mark.asyncio
     async def test_corrupt_embedding_blob_is_treated_as_missing(self, test_db):
@@ -476,9 +473,7 @@ class TestVectorSourcing:
         async with test_db() as session:
             from sqlalchemy import select
 
-            card = (await session.execute(
-                select(KnowledgeCard).where(KnowledgeCard.id == "c3")
-            )).scalar_one()
+            card = (await session.execute(select(KnowledgeCard).where(KnowledgeCard.id == "c3"))).scalar_one()
             card.embedding = pack_vector([1.0, 0.0])[:4]
             await session.commit()
 
@@ -518,18 +513,14 @@ class TestVectorSourcing:
         async with test_db() as session:
             from sqlalchemy import select
 
-            card = (await session.execute(
-                select(KnowledgeCard).where(KnowledgeCard.id == "c4")
-            )).scalar_one()
+            card = (await session.execute(select(KnowledgeCard).where(KnowledgeCard.id == "c4"))).scalar_one()
             card.embedding_model = "另一个模型"
             card.embedding = pack_vector(_vec(0))
             await session.commit()
 
         await _suggest(test_db)
         pairs = await _pairs(test_db)
-        assert all("c4" not in p for p in pairs), (
-            f"另一个模型的向量被拿来算余弦了：{pairs} —— 跨模型相似度无意义"
-        )
+        assert all("c4" not in p for p in pairs), f"另一个模型的向量被拿来算余弦了：{pairs} —— 跨模型相似度无意义"
         assert ("c1", "c2") in pairs, "多数派那一组没建边 —— 上面的断言可能只是'什么都没建'"
 
 
@@ -548,9 +539,7 @@ def test_model_name_reports_the_actually_loaded_model(monkeypatch):
 
     monkeypatch.setattr(et, "_get_embedding_service", lambda: _FakeService())
     got = et._model_name()
-    assert got == "BAAI/bge-small-zh-v1.5", (
-        f"记成了 {got!r} —— 应该是实际加载的降级模型，不是配置里的主模型"
-    )
+    assert got == "BAAI/bge-small-zh-v1.5", f"记成了 {got!r} —— 应该是实际加载的降级模型，不是配置里的主模型"
 
 
 def test_model_name_falls_back_when_model_not_loaded(monkeypatch):
@@ -578,9 +567,7 @@ class TestIsolationFirstPool:
     """
 
     @pytest.mark.asyncio
-    async def test_second_run_does_not_reprocess_cards_that_got_edges(
-        self, test_db, monkeypatch
-    ):
+    async def test_second_run_does_not_reprocess_cards_that_got_edges(self, test_db, monkeypatch):
         """★ 已经有边的卡**不再被处理** —— 这是"推进"的另一面
 
         第一次跑完 c1-c2 就有边了；第二次跑时它们不在候选里，
@@ -651,9 +638,7 @@ class TestIsolationFirstPool:
         assert await _suggest(test_db) == 0, "第二轮应当没有候选"
 
     @pytest.mark.asyncio
-    async def test_candidate_can_reach_a_neighbor_outside_its_own_batch(
-        self, test_db, monkeypatch
-    ):
+    async def test_candidate_can_reach_a_neighbor_outside_its_own_batch(self, test_db, monkeypatch):
         """★ 非对称比较：孤点的最近邻**可以在这批候选之外**
 
         这是"候选少、目标全量"的意义所在。这里把上限压到 1，
@@ -668,9 +653,7 @@ class TestIsolationFirstPool:
             vectors={"甲": _vec(0), "乙": _vec(10)},
         )
         monkeypatch.setattr(graph_service, "MAX_CARDS_FOR_SUGGEST", 1)
-        assert await _suggest(test_db) == 1, (
-            "候选批只有 1 张时没能连上批外的卡片 —— 比较被限制在候选批内了"
-        )
+        assert await _suggest(test_db) == 1, "候选批只有 1 张时没能连上批外的卡片 —— 比较被限制在候选批内了"
         assert await _pairs(test_db) == {("c1", "c2")}
 
 
@@ -697,8 +680,8 @@ class TestSameTitleGate:
             test_db,
             notes=["n1", "n2", "n3"],
             cards=[
-                ("c1", "n1", "第一章", "甲"),   # 与 c2 同名
-                ("c2", "n2", "第一章", "甲"),   # 与 c1 同名
+                ("c1", "n1", "第一章", "甲"),  # 与 c2 同名
+                ("c2", "n2", "第一章", "甲"),  # 与 c1 同名
                 ("c3", "n3", "第一章", "丙"),
             ],
             vectors={"甲": _vec(0), "丙": _vec(10)},
@@ -710,18 +693,14 @@ class TestSameTitleGate:
         async with test_db() as session:
             from sqlalchemy import select
 
-            card = (await session.execute(
-                select(KnowledgeCard).where(KnowledgeCard.id == "c2")
-            )).scalar_one()
-            card.embedding = pack_vector(_vec(2))   # 与 c1 几乎一样（cos≈0.999）
+            card = (await session.execute(select(KnowledgeCard).where(KnowledgeCard.id == "c2"))).scalar_one()
+            card.embedding = pack_vector(_vec(2))  # 与 c1 几乎一样（cos≈0.999）
             card.embedding_dim = 2
             await session.commit()
 
         await _suggest(test_db)
         pairs = await _pairs(test_db)
-        assert ("c1", "c2") not in pairs, (
-            "同名卡片对被建了「相关」边 —— 那更可能是重复卡片，该合并而不是连边"
-        )
+        assert ("c1", "c2") not in pairs, "同名卡片对被建了「相关」边 —— 那更可能是重复卡片，该合并而不是连边"
         assert ("c1", "c3") in pairs and ("c2", "c3") in pairs, (
             f"同名闸把整批都挡住了：{pairs} —— 同名卡仍然应该能与别的卡建边"
         )
@@ -743,9 +722,7 @@ class TestSameTitleGate:
             vectors={"操作术语": _vec(0), "操作术语定义": _vec(10)},
         )
         await _suggest(test_db)
-        assert ("c1", "c2") in await _pairs(test_db), (
-            "近似标题被误挡了 —— 它们不是重复卡片"
-        )
+        assert ("c1", "c2") in await _pairs(test_db), "近似标题被误挡了 —— 它们不是重复卡片"
 
     @pytest.mark.asyncio
     async def test_same_title_with_surrounding_spaces_is_still_gated(self, test_db):
@@ -765,9 +742,7 @@ class TestSameTitleGate:
         async with test_db() as session:
             from sqlalchemy import select
 
-            card = (await session.execute(
-                select(KnowledgeCard).where(KnowledgeCard.id == "c2")
-            )).scalar_one()
+            card = (await session.execute(select(KnowledgeCard).where(KnowledgeCard.id == "c2"))).scalar_one()
             card.embedding = pack_vector(_vec(2))
             card.embedding_dim = 2
             await session.commit()
@@ -839,30 +814,18 @@ class TestVectorColumnMigration:
             async with engine.begin() as conn:
                 await _migrate_sqlite(conn)
             async with engine.connect() as conn:
-                cols = {
-                    row[1] for row in
-                    (await conn.execute(text("PRAGMA table_info(knowledge_cards)"))).all()
-                }
-                missing = {
-                    "embedding_model", "embedding_dim", "embedding", "has_embedding"
-                } - cols
-                assert not missing, (
-                    f"真库会缺这些列：{sorted(missing)} —— 关系建议读不到向量"
-                )
+                cols = {row[1] for row in (await conn.execute(text("PRAGMA table_info(knowledge_cards)"))).all()}
+                missing = {"embedding_model", "embedding_dim", "embedding", "has_embedding"} - cols
+                assert not missing, f"真库会缺这些列：{sorted(missing)} —— 关系建议读不到向量"
                 # 历史行：**不回填**向量（回填要跑一遍嵌入模型，275 秒，
                 # 不该塞在启动路径里），但 `has_embedding` 必须是 0 而不是 NULL
-                row = (await conn.execute(text(
-                    "SELECT embedding, has_embedding FROM knowledge_cards WHERE id='c-old'"
-                ))).one()
+                row = (
+                    await conn.execute(text("SELECT embedding, has_embedding FROM knowledge_cards WHERE id='c-old'"))
+                ).one()
                 assert row[0] is None, "历史行被回填了向量 —— 迁移不该做这件事"
-                assert row[1] == 0, (
-                    f"has_embedding 应为 0（NOT NULL DEFAULT 0），实际 {row[1]!r}"
-                )
+                assert row[1] == 0, f"has_embedding 应为 0（NOT NULL DEFAULT 0），实际 {row[1]!r}"
                 # 取数路径要走的索引
-                idx = {
-                    r[1] for r in
-                    (await conn.execute(text("PRAGMA index_list(knowledge_cards)"))).all()
-                }
+                idx = {r[1] for r in (await conn.execute(text("PRAGMA index_list(knowledge_cards)"))).all()}
                 assert "ix_knowledge_cards_user_embed" in idx, (
                     f"缺索引 ix_knowledge_cards_user_embed，实际：{sorted(idx)}"
                 )
@@ -884,10 +847,7 @@ class TestVectorColumnMigration:
                 async with engine.begin() as conn:
                     await _migrate_sqlite(conn)
             async with engine.connect() as conn:
-                cols = {
-                    row[1] for row in
-                    (await conn.execute(text("PRAGMA table_info(knowledge_cards)"))).all()
-                }
+                cols = {row[1] for row in (await conn.execute(text("PRAGMA table_info(knowledge_cards)"))).all()}
                 assert "embedding" in cols
         finally:
             await engine.dispose()

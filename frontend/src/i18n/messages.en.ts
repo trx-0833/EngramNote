@@ -76,8 +76,8 @@ const en = {
     dashboard: 'Dashboard',
     sectionLearning: 'Learning',
     today: 'Today',
+    review: 'Quiz review',
     reviewCards: 'Card review',
-    daily: 'Today’s materials',
     projects: 'Projects',
     assessment: 'Assessment',
     goals: 'Goals',
@@ -503,6 +503,9 @@ const en = {
 
   dashboard: {
     welcome: 'Welcome to EngramNote',
+    greetingMorning: 'Good morning',
+    greetingAfternoon: 'Good afternoon',
+    greetingEvening: 'Good evening',
     tagline: 'AI-powered study note management and knowledge base',
     uploadNew: 'Upload new material',
     todayLearn: 'Study today',
@@ -526,6 +529,10 @@ const en = {
     dueToday: 'Due today: {count} questions',
     todayDone: '{count} done today | {accuracy}% accuracy',
     startReview: 'Start review',
+    backlog: '{backlog} behind schedule, daily quota {limit}',
+    catchUp: 'Catch up (raise daily limit to {count})',
+    catchUpDone: 'Raised — go review →',
+    catchUpError: 'Failed to raise. Try again later or adjust in Settings',
     weakPoints: 'Weak points',
     taskReview: 'Review',
     taskNewMaterial: 'New material',
@@ -596,47 +603,6 @@ const en = {
     archiveFailed: 'Could not archive the goal',
     deleteConfirm: 'Delete this study goal?',
     deleteImpact: 'This cannot be undone.',
-  },
-
-  dailyMaterials: {
-    title: 'Today’s materials',
-    newFolder: 'New folder',
-    creating: 'Creating…',
-    filterAll: 'All',
-    filterProcessing: 'Processing',
-    filterCompleted: 'Completed',
-    filterFailed: 'Failed',
-    today: 'Today',
-    yesterday: 'Yesterday',
-    emptyFolders: 'No folders yet',
-    emptyFoldersHint: 'Create a folder to organize today’s study materials',
-    defaultFolderName: '{date} study materials',
-    folderNameLabel: 'Folder name',
-    folderNameEmpty: 'The folder name cannot be empty',
-    saveNameLabel: 'Save name',
-    cancelRenameLabel: 'Cancel renaming',
-    renameFolderLabel: 'Rename folder',
-    deleteFolderLabel: 'Delete folder',
-    fileCount: '{count} files',
-    saving: 'Saving…',
-    save: 'Save',
-    cancel: 'Cancel',
-    rename: 'Rename',
-    delete: 'Delete',
-    deleteFolderConfirm: 'Delete this folder?',
-    loading: 'Loading…',
-    uploadFile: 'Upload file',
-    uploading: 'Uploading…',
-    noMatchingFiles: 'No files match the current filter',
-    emptyFolder: 'This folder is empty',
-    emptyFolderHint: 'Click the button above to upload study material',
-    loadFailed: 'Failed to load',
-    loadDetailFailed: 'Failed to load details',
-    createFailed: 'Could not create',
-    renameFailed: 'Could not rename',
-    uploadFailed: 'Upload failed',
-    unsupportedFormat: 'Unsupported file format: {ext}',
-    uploadedConverting: 'File uploaded — converting…',
   },
 
   assessment: {
@@ -714,6 +680,8 @@ const en = {
     untitledNote: 'Untitled note',
     totalCount: '{count} questions',
     totalFiltered: ', {count} after filtering',
+    crossLinkCards: 'Cards for these questions → Knowledge cards',
+    crossLinkCardsHint: 'The memory side of the same understanding results',
     searchPlaceholder: 'Search question text…',
     filterBy: 'Filter by {label}',
     filterAll: 'All',
@@ -924,15 +892,29 @@ const en = {
     allowGeneralWarn:
       'When on, answers may include content not from your notes; it will be labelled at the top',
     citationInvalid: 'The answer cites sources that do not exist: {list}',
+    /**
+     * Low-coverage warning (2026-11-23: says **"does not count as grounded"** explicitly).
+     *
+     * The old wording only said "please verify" — it never stated the consequence. But the
+     * third half of `answerGrounded` *is* this threshold, so a low-coverage round really is
+     * judged "not grounded"; the banner must say the same thing the verdict does.
+     * Rendered only when `answerGrounded === false` (so it can never contradict the backend).
+     */
     citationLowCoverage:
-      'Only {percent}% of sentences carry a citation — please verify the sources',
+      'Only {percent}% of sentences carry a citation (threshold {threshold}%), so this round does not count as grounded',
+    citationOutOfSourceStripped:
+      'This section ({chars} characters) does not come from your notes and was removed from citation checking',
+    citationOutOfSourceStrippedWithInvalidRefs:
+      'This section ({chars} characters) does not come from your notes and was removed from citation checking; it also cited non-existent sources {list}',
     numericMismatch:
       'Numbers in {count} sentence(s) were not found in the cited text — please verify',
     notGrounded:
       'Nothing relevant was found in your notes; the answer below is not based on your material',
+    answerNotCited:
+      'This answer cites no sources: {count} passage(s) were retrieved, but the answer carries no [n] marks, so it cannot be checked sentence by sentence',
     copied: 'Copied',
     copyFailed: 'Copy failed — select the text manually',
-    sourcesFold: 'Sources ({count})',
+    sourcesFold: 'Sources ({count}, of which {uncited} not cited)',
     suggestionTitle: 'Try asking',
     suggestion1: 'Summarize the key points in my recent notes',
     historyLoading: 'Loading…',
@@ -1037,6 +1019,8 @@ const en = {
     untitledNote: 'Untitled note',
     totalCount: '{count} cards',
     graphView: 'Graph view',
+    crossLinkQuestions: 'Questions for these cards → Question sets',
+    crossLinkQuestionsHint: 'The practice side of the same understanding results',
     searchPlaceholder: 'Search card titles or content…',
     empty: 'No knowledge cards yet',
     emptyHint: 'Upload a note and run the understanding pipeline first',
@@ -1498,7 +1482,7 @@ const en = {
     },
     content: {
       title: 'Content & generation',
-      desc: 'Control AI output language, card volume, and cleaning rules.',
+      desc: 'Control AI output language, card volume, and which cleaning rules run — each can be switched off.',
       outputLocale: 'AI output language',
       outputLocaleHint: 'Only affects new generations; existing cards are unchanged.',
       localeFollow: 'Follow UI',
@@ -1508,14 +1492,38 @@ const en = {
       cardCapHint: 'Maximum new cards from one understanding run. Range 50–1000.',
       cards: 'cards / run',
       invalidCardCap: 'Enter a whole number between 50 and 1000',
-      cleanFormula: 'Simplify formulas',
+      // ---- The three cleaning switches (C4, 2026-11-22) ----
+      // Wording mirrors the user's own request (`使用时的想法.txt:5-8`): the label
+      // is what he asked for, the hint is what changes when it is on, and the
+      // sample is the verbatim before/after pair.
+      // ⚠️ The heading rule must not promise correctness: it only rules on
+      // numbered headings ("no unique right answer ⇒ leave it alone").
+      cleanFormula: 'Drop the $ signs from simple formulas so I can edit them',
       cleanFormulaHint:
-        'Tighten extra spaces/symbols in inline math. Affects the next cleaning only.',
-      cleanSpacing: 'Normalize spacing',
+        'When on: the $ signs and LaTeX markup are removed, leaving what you would type yourself (6.34m*61.95m). ' +
+        'Formulas with sub/superscripts, fractions, or Greek letters are left untouched — a missed change beats a wrong one.',
+      cleanFormulaStateOn: 'Currently on',
+      cleanFormulaStateOff: 'Currently off (the default)',
+      cleanFormulaRerun:
+        'Existing notes are not re-cleaned automatically: turn this on, then re-run cleaning on that note for the new rule to apply.',
+      cleanSpacing: 'Remove the extra spaces around numbers and letters',
       cleanSpacingHint:
-        'Collapse extra spaces around numbers and letters. Affects the next cleaning only.',
-      cleanHeadings: 'Normalize heading levels',
-      cleanHeadingsHint: 'Fix skipped Markdown heading levels. Affects the next cleaning only.',
+        'When on: runs of two or more spaces collapse into one. The single correct space is kept, ' +
+        'so 220 kV does not become 220kV.',
+      cleanHeadings: 'Top-level and sub-headings no longer share ##',
+      cleanHeadingsHint:
+        'When on: numbered headings are aligned to their numbering depth, so a top-level and a sub-heading no longer both read ##. ' +
+        'Only numbered headings get a verdict — unnumbered ones, and ones starting with a number plus a unit (35kV and the like, not a section number), are left untouched; an existing level is never lowered. ' +
+        'One line alone cannot tell which level it should be, so this rule promises "only change with evidence", not correctness.',
+      cleanSample: 'Before / after sample',
+      cleanSampleBefore: 'Before',
+      cleanSampleAfter: 'After',
+      cleanFormulaSampleBefore: '$6.34m \\times 61.95m$',
+      cleanFormulaSampleAfter: '6.34m*61.95m',
+      cleanSpacingSampleBefore: '10  units',
+      cleanSpacingSampleAfter: '10 units',
+      cleanHeadingsSampleBefore: '## 1 Scope\n## 1.2 Protection settings',
+      cleanHeadingsSampleAfter: '## 1 Scope\n### 1.2 Protection settings',
     },
     appearance: {
       title: 'Appearance & language',
@@ -1562,6 +1570,22 @@ const en = {
       exporting: 'Exporting…',
       exportDone: 'Export started',
       exportFailed: 'Export failed',
+      exportAll: 'Export all data',
+      exportAllHint:
+        'ZIP with notes, cards, quizzes, review history, goals and Q&A history (JSONL).',
+      exportAllAction: 'Export all',
+      exportingAll: 'Exporting…',
+      exportAllDone: 'Export started',
+      exportAllFailed: 'Export failed',
+      backup: 'Database backup',
+      backupHint: 'Automatic snapshot daily at 00:30; you can also run one now.',
+      backupValue: '{count} snapshots · {size} · last {time}',
+      backupNone: 'No successful backup yet',
+      backupKeep: 'Keeps the latest {keep} snapshots',
+      backupNow: 'Back up now',
+      backupRunning: 'Backing up…',
+      backupDone: 'Backup triggered',
+      backupFailed: 'Backup failed',
       version: 'Version',
     },
   },

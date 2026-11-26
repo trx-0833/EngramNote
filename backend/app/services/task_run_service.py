@@ -26,7 +26,7 @@ import logging
 from datetime import datetime, timedelta, timezone
 from typing import Any, Optional, Sequence
 
-from sqlalchemy import select, update
+from sqlalchemy import or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..models.note import Note, NoteStatus
@@ -38,6 +38,7 @@ from ..models.task_run import (
     TaskStatus,
 )
 from ..tasks.common import get_sync_session
+from ..utils.insert_order import insert_seq, newest_first
 
 logger = logging.getLogger(__name__)
 
@@ -71,6 +72,15 @@ _TASK_NOTE_STAGE: tuple[tuple[str, NoteStatus, str], ...] = (
     ),
 )
 
+#: 阶段"进行中状态" → 释放时应写入的**阶段专属失败态**（2026-11 审计 01-M4 补）。
+#: 此前释放一律写 failed —— learning 笔记被标成 failed 后，理解重跑白名单
+#: （只认 cleaned / learning_failed / archived）恒 409，等于没有真正释放。
+_STAGE_FAILURE_STATUS: dict[NoteStatus, NoteStatus] = {
+    NoteStatus.converting: NoteStatus.failed,
+    NoteStatus.cleaning: NoteStatus.cleaning_failed,
+    NoteStatus.learning: NoteStatus.learning_failed,
+}
+
 
 def _now() -> datetime:
     return datetime.now(timezone.utc)
@@ -97,6 +107,7 @@ def task_name_to_note_stage(task_name: str) -> Optional[tuple[NoteStatus, str]]:
 # 任务侧：写入路径（用 worker 自己的会话工厂）
 # ---------------------------------------------------------------------------
 
+
 async def ensure_task_run(
     task_id: str,
     task_name: str,
@@ -119,12 +130,14 @@ async def ensure_task_run(
     try:
         session_factory = get_sync_session()
         async with session_factory() as session:
-            existing = (await session.execute(
-                select(TaskRun).where(TaskRun.task_id == task_id)
-            )).scalars().first()
+            existing = (await session.execute(select(TaskRun).where(TaskRun.task_id == task_id))).scalars().first()
 
             if existing is not None:
                 # 重试路径：同一 task_id 再次被执行
+                if user_id and existing.user_id is None:
+                    # 归属自愈（2026-11 审计 01-B1）：回填脚本未覆盖到的老行，
+                    # 在任务重试时顺手补上归属
+                    existing.user_id = user_id
                 existing.attempt += 1
                 existing.status = TaskStatus.running
                 existing.heartbeat_at = _now()
@@ -177,9 +190,7 @@ async def report_progress(
     try:
         session_factory = get_sync_session()
         async with session_factory() as session:
-            run = (await session.execute(
-                select(TaskRun).where(TaskRun.task_id == task_id)
-            )).scalars().first()
+            run = (await session.execute(select(TaskRun).where(TaskRun.task_id == task_id))).scalars().first()
             if run is None:
                 return
             # 终态不再接受进度上报（迟到的上报不该把已完成的任务改回 running）
@@ -224,9 +235,7 @@ async def _finish(
     try:
         session_factory = get_sync_session()
         async with session_factory() as session:
-            run = (await session.execute(
-                select(TaskRun).where(TaskRun.task_id == task_id)
-            )).scalars().first()
+            run = (await session.execute(select(TaskRun).where(TaskRun.task_id == task_id))).scalars().first()
             if run is None:
                 return
             run.status = status
@@ -246,6 +255,7 @@ async def _finish(
 # ---------------------------------------------------------------------------
 # 僵尸任务自愈（阶段 1′ 1.8）
 # ---------------------------------------------------------------------------
+
 
 async def find_stale_tasks(
     stale_after_seconds: int = DEFAULT_STALE_AFTER_SECONDS,
@@ -273,7 +283,10 @@ async def find_stale_tasks(
                 # heartbeat_at 为 NULL 说明记录创建后从未心跳过，同样按超时处理
                 (TaskRun.heartbeat_at.is_(None)) | (TaskRun.heartbeat_at < cutoff),
             )
-            .order_by(TaskRun.heartbeat_at.asc().nulls_first())
+            # "最旧的 N 条"：`heartbeat_at` 并列时（同一刻度内连开两个任务，
+            # Windows 时钟粒度 ≈15.6ms）必须按插入序取，否则每轮扫描到的
+            # 子集不稳定 —— 表现为"某个僵尸任务时而被收、时而被跳过"。
+            .order_by(TaskRun.heartbeat_at.asc().nulls_first(), insert_seq().asc())
             .limit(limit)
         )
         runs = list(rows.scalars().all())
@@ -311,10 +324,19 @@ async def reap_stale_tasks(
         rows = await session.execute(
             select(TaskRun)
             .where(
-                TaskRun.status.in_(ACTIVE_TASK_STATUSES),
+                or_(
+                    TaskRun.status.in_(ACTIVE_TASK_STATUSES),
+                    # 2026-11 审计 01-M4（pipeline-mechanism-plan #32 最小修法）：
+                    # 取消把行置为 cancelled 后若 revoke 送达失败（文件 broker 无强杀），
+                    # 本扫描此前永远匹配不到它，笔记永久卡在 learning/cleaning、
+                    # 重跑入口恒 409。cancelled 行同样按心跳超时收尾；任务若真在跑，
+                    # 心跳持续刷新，不会被误收。
+                    TaskRun.status == TaskStatus.cancelled,
+                ),
                 (TaskRun.heartbeat_at.is_(None)) | (TaskRun.heartbeat_at < cutoff),
             )
-            .order_by(TaskRun.heartbeat_at.asc().nulls_first())
+            # 同上：tiebreak 用插入序（见 find_stale_tasks 的注释）
+            .order_by(TaskRun.heartbeat_at.asc().nulls_first(), insert_seq().asc())
             .limit(100)
         )
         stale = list(rows.scalars().all())
@@ -324,10 +346,7 @@ async def reap_stale_tasks(
         for run in stale:
             run.status = TaskStatus.stale
             run.finished_at = _now()
-            run.error = _truncate_error(
-                f"任务心跳超时（超过 {stale_after_seconds} 秒无上报），"
-                "判定为 worker 异常退出"
-            )
+            run.error = _truncate_error(f"任务心跳超时（超过 {stale_after_seconds} 秒无上报），判定为 worker 异常退出")
             reaped_ids.append(run.task_id)
 
             stage = task_name_to_note_stage(run.task_name)
@@ -335,13 +354,11 @@ async def reap_stale_tasks(
                 continue
             expected_status, retry_message = stage
 
-            note = (await session.execute(
-                select(Note).where(Note.id == run.note_id)
-            )).scalars().first()
+            note = (await session.execute(select(Note).where(Note.id == run.note_id))).scalars().first()
             if note is None or note.status != expected_status:
                 continue
 
-            note.status = NoteStatus.failed
+            note.status = _STAGE_FAILURE_STATUS.get(expected_status, NoteStatus.failed)
             note.error_message = retry_message
             notes_released += 1
 
@@ -349,7 +366,9 @@ async def reap_stale_tasks(
 
     logger.warning(
         "僵尸任务自愈: 扫描到 %d 个超时任务，标记 stale %d 个，释放笔记 %d 条 | task_ids=%s",
-        len(stale), len(reaped_ids), notes_released,
+        len(stale),
+        len(reaped_ids),
+        notes_released,
         ",".join(t[:8] for t in reaped_ids[:10]),
     )
     return {
@@ -364,22 +383,25 @@ async def reap_stale_tasks(
 # API 侧：读取路径（复用注入的会话，只读）
 # ---------------------------------------------------------------------------
 
+
 async def get_task_run(db: AsyncSession, task_id: str) -> Optional[TaskRun]:
     """按 task_id 查询任务记录"""
-    return (await db.execute(
-        select(TaskRun).where(TaskRun.task_id == task_id)
-    )).scalars().first()
+    return (await db.execute(select(TaskRun).where(TaskRun.task_id == task_id))).scalars().first()
 
 
 async def list_task_runs_for_note(
-    db: AsyncSession, note_id: str, limit: int = 20,
+    db: AsyncSession,
+    note_id: str,
+    limit: int = 20,
 ) -> list[TaskRun]:
-    """列出某笔记的任务记录（按创建时间倒序，最新在前）"""
+    """列出某笔记的任务记录（按创建时间倒序，最新在前）
+
+    `created_at` 并列时（同一刻度内连开两个任务）按插入序 `rowid` 定序：
+    否则同一篇笔记的两次读取可能给出不同的"最新一条"，`.limit()` 截断的是
+    哪几条也随实现变化（见 `utils.insert_order`）。
+    """
     rows = await db.execute(
-        select(TaskRun)
-        .where(TaskRun.note_id == note_id)
-        .order_by(TaskRun.created_at.desc())
-        .limit(limit)
+        select(TaskRun).where(TaskRun.note_id == note_id).order_by(*newest_first(TaskRun.created_at)).limit(limit)
     )
     return list(rows.scalars().all())
 
@@ -410,6 +432,7 @@ async def request_cancel(db: AsyncSession, task_id: str) -> bool:
 
     try:
         from ..tasks.celery_app import celery_app
+
         celery_app.control.revoke(task_id, terminate=False)
     except Exception as exc:  # pragma: no cover - 取决于 broker 能力
         logger.info("Celery revoke 未生效（文件 broker 的正常行为）: %s", exc)
@@ -422,16 +445,16 @@ async def is_cancelled(task_id: str) -> bool:
     try:
         session_factory = get_sync_session()
         async with session_factory() as session:
-            status = (await session.execute(
-                select(TaskRun.status).where(TaskRun.task_id == task_id)
-            )).scalar()
+            status = (await session.execute(select(TaskRun.status).where(TaskRun.task_id == task_id))).scalar()
             return status == TaskStatus.cancelled
     except Exception:
         return False
 
 
 async def force_fail_note_if_stuck(
-    db: AsyncSession, note_id: str, reason: str,
+    db: AsyncSession,
+    note_id: str,
+    reason: str,
 ) -> int:
     """把卡在"进行中"状态的笔记改判为失败（供管理/自愈脚本使用）
 

@@ -1,0 +1,18 @@
+{
+  "case_id": "quiz-v1-diesel-run",
+  "content": "{\n  \"questions\": [\n    {\n      \"card_index\": 1,\n      \"question_type\": \"choice\",\n      \"difficulty\": \"easy\",\n      \"question\": \"油箱内的柴油油位出现什么情况时禁止启动柴油发电机？\",\n      \"answer\": \"A\",\n      \"options\": [\n        \"A.超过上限线或低于下限线\",\n        \"B.在上下限线之间\",\n        \"C.低于上限线\",\n        \"D.高于下限线\"\n      ],\n      \"explanation\": \"油箱内的柴油油位超过上限线或低于下限线时禁止启动柴油发电机。\"\n    },\n    {\n      \"card_index\": 2,\n      \"question_type\": \"choice\",\n      \"difficulty\": \"easy\",\n      \"question\": \"当柴油机房内环境温度低至-25℃时，应立即采取什么措施？\",\n      \"answer\": \"A\",\n      \"options\": [\n        \"A.采取保温措施，或将柴油发电机退出备用并排净冷却液\",\n        \"B.继续运行\",\n        \"C.启动柴油发电机\",\n        \"D.关闭通风系统\"\n      ],\n      \"explanation\": \"当柴油机房内环境温度低至-25℃时，立即采取保温措施，或将柴油发电机退出备用并排净冷却液，防止冷却液冻结损坏设备。\"\n    },\n    {\n      \"card_index\": 3,\n      \"question_type\": \"choice\",\n      \"difficulty\": \"easy\",\n      \"question\": \"柴油发电机组的开机、停机、检修、定期工作等必须经谁许可，完成后必须向谁汇报？\",\n      \"answer\": \"A\",\n      \"options\": [\n        \"A.当值值长\",\n        \"B.生产管理员\",\n        \"C.检修班长\",\n        \"D.运行主任\"\n      ],\n      \"explanation\": \"柴油发电机组的开机、停机、检修、定期工作等必须经当值值长许可，完成后必须向值长汇报。\"\n    },\n    {\n      \"card_index\": 4,\n      \"question_type\": \"choice\",\n      \"difficulty\": \"easy\",\n      \"question\": \"正常运行中，如发现柴油机的超速保险装置脱开，应如何处理？\",\n      \"answer\": \"A\",\n      \"options\": [\n        \"A.立即切除负荷，停机后将超速保险恢复原位，然后再启动\",\n        \"B.继续运行\",\n        \"C.使用故障停车按钮\",\n        \"D.擦拭柴油发电机\"\n      ],\n      \"explanation\": \"如发现柴油机的超速保险装置脱开，立即切除负荷，停机后将超速保险恢复原位，然后再启动。\"\n    },\n    {\n      \"card_index\": 5,\n      \"question_type\": \"choice\",\n      \"difficulty\": \"easy\",\n      \"question\": \"柴油机连续启动不能超过几次，间隔时间不少于多少？\",\n      \"answer\": \"A\",\n      \"options\": [\n        \"A.5次，2分钟\",\n        \"B.3次，1分钟\",\n        \"C.6次，2分钟\",\n        \"D.5次，5分钟\"\n      ],\n      \"explanation\": \"柴油机连续启动不能超过5次，间隔时间不少于2分钟。\"\n    },\n    {\n      \"card_index\": 6,\n      \"question_type\": \"choice\",\n      \"difficulty\": \"easy\",\n      \"question\": \"启动柴油发电机前，检查机油油位应在油标的什么范围内？\",\n      \"answer\": \"A\",\n      \"options\": [\n        \"A.油标“静止面”的规定范围内\",\n        \"B.油标“运行面”的规定范围内\",\n        \"C.上限线以上\",\n        \"D.下限线以下\"\n      ],\n      \"explanation\": \"启动柴油发电机前，检查机油油位在油标“静止面”的规定范围内，否则不得启动。\"\n    },\n    {\n      \"card_index\": 7,\n      \"question_type\": \"choice\",\n      \"difficulty\": \"easy\",\n      \"question\": \"柴油发电机组运行中或充电器正在充电时，禁止进行下列哪项操作？\",\n      \"answer\": \"A\",\n      \"options\": [\n        \"A.解开蓄电池组的接线\",\n        \"B.监视蓄电池电压\",\n        \"C.记录运行参数\",\n        \"D.检查机油油位\"\n      ],\n      \"explanation\": \"柴油发电机组运行中或充电器正在充电时，禁止解开蓄电池组的接线，防止瞬间高压伤人及损坏设备。\"\n    },\n    {\n      \"card_index\": 8,\n      \"question_type\": \"choice\",\n      \"difficulty\": \"easy\",\n      \"question\": \"柴油发电机运行中或停机后冷却液未冷却时，禁止进行什么操作？\",\n      \"answer\": \"A\",\n      \"options\": [\n        \"A.打开水箱盖\",\n        \"B.检查机油油位\",\n        \"C.记录运行参数\",\n        \"D.巡视机组\"\n      ],\n      \"explanation\": \"运行中或停机后冷却液未冷却时，禁止打开水箱盖，防止高温冷却液伤人。\"\n    }\n  ]\n}",
+  "extra": {
+    "baseline_version_filter": "1",
+    "note": "从真库 quiz_items 行还原成模型的原始响应形状（card_index 按卡片顺序重排）",
+    "question_count": 8
+  },
+  "finish_reason": "",
+  "latency_ms": null,
+  "messages_digest": "",
+  "model": "(见 llm_calls；题目行本身就是真模型产物)",
+  "provenance": "db:quiz_items",
+  "provider": "deepseek",
+  "recorded_at": "2026-10-23 01:05:46",
+  "scene": "question_session",
+  "usage": {}
+}

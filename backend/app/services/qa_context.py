@@ -22,6 +22,8 @@ from __future__ import annotations
 
 from typing import Dict, List, Optional, Sequence, Tuple
 
+from .citation_contract import strip_citation_marks
+
 #: 组装时最多带几轮（调用方通常传 `settings.qa_context_max_turns`）
 DEFAULT_MAX_TURNS = 6
 #: 单条历史答案截断长度
@@ -147,12 +149,26 @@ def assemble_messages(
        原来 0 会被当成"预算 0"从而把历史全丢光，与"不限"正好相反）。
 
     "从最旧丢"而不是"从最新丢"：越近的上下文越可能与当前问题相关。
+
+    ## `[n]` 命名空间隔离（A2 / P1-13，2026-11-22）
+
+    历史 assistant 消息里的 `[n]` 属于**上一轮**的编号体系，而本轮的 `[n]` 只在本轮
+    user 消息里成立。原样拼进上下文时，模型可能沿用上一轮的编号 ⇒ 用户点击引用
+    跳到**错误的段落**，而这种错跳比"没有引用"更难被发现。
+
+    修法在**代码**里（`citation_contract.strip_citation_marks`），不在提示词里：
+    提示词只能说"不要复用"，而剥掉之后结构上就不存在可复用的编号 ——
+    与「A6 横幅由代码补而不靠模型自觉」同一条原则。
+
+    只剥 assistant 消息：user 消息是用户自己打的字，系统不该改写它。
     """
     limit_turns = max(0, int(max_turns))
     kept = list(history)[-limit_turns:] if limit_turns else []
 
     # 先按单条答案截断，再算总预算（截断会改变总量，顺序反了会多丢几轮）
-    clipped: List[Tuple[str, str]] = [(q, _clip(a, int(answer_chars))) for q, a in kept]
+    # A2：截断前先剥掉历史答案里的 `[n]`（跨轮编号隔离，见 docstring）。
+    # 顺序放在截断**之前**：括号也算字符，先剥再截断不会把预算算多。
+    clipped: List[Tuple[str, str]] = [(q, _clip(strip_citation_marks(a), int(answer_chars))) for q, a in kept]
 
     budget = int(max_chars)
     if budget > 0:

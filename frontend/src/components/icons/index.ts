@@ -21,7 +21,7 @@ import type { ComponentType } from 'react';
 import Dashboard from './dashboard';
 import Today from './today';
 import ReviewCards from './review-cards';
-import Daily from './daily';
+import Review from './review';
 import Projects from './projects';
 import Assessment from './assessment';
 import Goals from './goals';
@@ -83,8 +83,8 @@ import Settings from './settings';
 export const ICONS = {
   dashboard: Dashboard,
   today: Today,
+  review: Review,
   'review-cards': ReviewCards,
-  daily: Daily,
   projects: Projects,
   assessment: Assessment,
   goals: Goals,

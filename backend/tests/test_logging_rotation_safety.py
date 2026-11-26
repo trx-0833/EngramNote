@@ -10,8 +10,8 @@ Traceback (most recent call last):
     self.doRollover()
   …
 PermissionError: [WinError 32] 另一个程序正在使用此文件，进程无法访问。:
-  'D:\\engramnote\\backend\\data\\logs\\engramnote.log'
-  -> 'D:\\engramnote\\backend\\data\\logs\\engramnote.log.1'
+  '<REPO>\\backend\\data\\logs\\engramnote.log'
+  -> '<REPO>\\backend\\data\\logs\\engramnote.log.1'
 ```
 
 Windows 不允许重命名"被另一个进程打开着"的文件，而 API 与 worker 都通过

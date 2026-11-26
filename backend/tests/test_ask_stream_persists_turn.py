@@ -80,7 +80,7 @@ async def _read_sessions(session_factory) -> list[QASession]:
 
 def _patch_rag(monkeypatch, *, context: str = "浮充是长期恒压运行方式。", sources=None, calls=None):
     """把检索换成桩；`calls` 记录每次的 question（用来断言"追问用了拼接后的检索词"）"""
-    from app.api import understanding
+    from app.api import qa_stream
 
     captured = calls if calls is not None else []
 
@@ -104,12 +104,12 @@ def _patch_rag(monkeypatch, *, context: str = "浮充是长期恒压运行方式
                 "retrieval_status": "full_vector",
             }
 
-    monkeypatch.setattr(understanding, "RAGService", _RAG)
+    monkeypatch.setattr(qa_stream, "RAGService", _RAG)
     return captured
 
 
 def _patch_llm(monkeypatch, *, chunks=("浮充", "是恒压。"), raises: Exception | None = None, captured_messages=None):
-    from app.api import understanding
+    from app.api import qa_stream
 
     seen = captured_messages if captured_messages is not None else []
 
@@ -121,7 +121,7 @@ def _patch_llm(monkeypatch, *, chunks=("浮充", "是恒压。"), raises: Except
             for chunk in chunks:
                 yield chunk
 
-    monkeypatch.setattr(understanding, "LLMService", _LLM)
+    monkeypatch.setattr(qa_stream, "LLMService", _LLM)
     return seen
 
 
@@ -312,7 +312,7 @@ class TestStreamPersistence:
 
     async def test_cancelled_stream_persists_aborted_turn(self, test_db, monkeypatch):
         """★ 用户点「停止生成」的那一轮最需要回看：必须留下 aborted + 已生成部分"""
-        from app.api import understanding
+        from app.api import qa_stream
         from app.database import get_session_factory
 
         uid = await _make_user(test_db)
@@ -324,7 +324,7 @@ class TestStreamPersistence:
             user = (await db.execute(select(User).where(User.id == uid))).scalars().one()
             # n5（round3）：流式端点必须用 `StreamQuestionRequest` —— 用基类会让端点里
             # 那个 `getattr(req, "retry_of", None)` 继续吞掉"传错类型"这类错误。
-            response = await understanding.ask_question_stream(StreamQuestionRequest(question="浮充是什么？"), user, db)
+            response = await qa_stream.ask_question_stream(StreamQuestionRequest(question="浮充是什么？"), user, db)
             gen = response.body_iterator
             first = await gen.__anext__()  # meta
             assert "event: meta" in first
@@ -514,7 +514,7 @@ class TestAuditRegressions:
 
     async def test_retrieval_query_records_the_query_that_actually_worked(self, test_db, monkeypatch):
         """审计 m2：拼接检索为空、回退用当前问命中时，`retrieval_query` 必须记当前问"""
-        from app.api import understanding
+        from app.api import qa_stream
 
         client = _client()
         uid = await _make_user(test_db)
@@ -535,7 +535,7 @@ class TestAuditRegressions:
                     "retrieval_status": "full_vector",
                 }
 
-        monkeypatch.setattr(understanding, "RAGService", _RAG)
+        monkeypatch.setattr(qa_stream, "RAGService", _RAG)
 
         first = _stream_events(client, uid, question="浮充是什么？")
         session_id = next(p for name, p in first if name == "meta")["session_id"]

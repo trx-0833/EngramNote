@@ -59,6 +59,31 @@ settings = get_settings()
 logger = logging.getLogger(__name__)
 
 
+def _workers_from_cli_args() -> str:
+    """从 sys.argv 解析 uvicorn 的 --workers/-w 值（CLI 部署路径的守卫信号）
+
+    2026-11 审计 06-Blocker：`uvicorn app.main:app --workers 4` 走 CLI 时
+    **不设置** WEB_CONCURRENCY / UVICORN_WORKERS（实测 uvicorn 0.52 的
+    config.py 只在 env / 配置文件路径读取），守卫曾因此对文档示范命令静默
+    放行。CLI 参数经 multiprocessing spawn 进入 worker 子进程的 sys.argv，
+    据此补一道解析。
+
+    只做"信号"级解析：缺值/解析不出都返回空串，交给上层按
+    "未配置 = 默认单进程"处理，避免把无害命令行形态误判成多 worker。
+    """
+    import sys
+
+    argv = list(sys.argv or [])
+    for i, arg in enumerate(argv):
+        if arg in ("--workers", "-w"):
+            if i + 1 < len(argv):
+                return argv[i + 1]
+            return ""
+        if arg.startswith("--workers="):
+            return arg.split("=", 1)[1]
+    return ""
+
+
 def _enforce_single_writer() -> None:
     """SQLite 路线下的单写者守卫（overhaul-plan 决策 D1=B / 附录 E.6 方案 A）
 
@@ -83,6 +108,10 @@ def _enforce_single_writer() -> None:
     静默把 N 改成 1 会让运维以为多进程部署成功了，实际只跑了一个 worker。
     宁可启动失败并说清楚原因，也不要一个"看起来正常但能力被悄悄削掉"的服务。
 
+    检测来源（2026-11 审计 06-Blocker 补齐）：WEB_CONCURRENCY / UVICORN_WORKERS
+    环境变量（gunicorn 或显式配置）+ 命令行 --workers/-w（uvicorn CLI 路径，
+    该路径不设置上述环境变量，此前守卫对文档里的示范命令静默放行）。
+
     Raises:
         RuntimeError: 使用 SQLite 且检测到多 worker 配置
     """
@@ -94,6 +123,9 @@ def _enforce_single_writer() -> None:
         return
 
     raw = (os.environ.get("WEB_CONCURRENCY") or os.environ.get("UVICORN_WORKERS") or "").strip()
+    if not raw:
+        # CLI 路径兜底（2026-11 审计 06-Blocker）：见 _workers_from_cli_args 的说明
+        raw = _workers_from_cli_args()
     if not raw:
         # 未显式配置：默认单进程（uvicorn 默认即 1），安全
         return
@@ -384,18 +416,206 @@ class IndexBacklog(BaseModel):
     degraded: Optional[bool] = None
 
 
+class EmbeddingModelHealth(BaseModel):
+    """`/ready` 健康项：**当前生效的嵌入模型是否已降级**（任务 A）
+
+    ## 为什么它必须是独立一项，而不是塞进 `index.degraded` 那个布尔
+
+    `index.degraded` 判的是"**库里**是否混着多种模型/维度"（既成事实、跨模型余弦
+    无意义）；这一项判的是"**现在生效的模型**是不是配置的那一个"。两者可以同时为
+    False（库里全是一种模型，但那种模型就是降级的那个 —— 今天真库**恰好**全
+    `bge-m3`，所以这一项才是唯一能说出"worker 已经降级"的地方），也可以同时为
+    True。合成一个布尔就再也分不清"历史残留混存"与"当下降级"。
+
+    ## 数据来源（为什么不是现算内存）
+
+    读 **worker 落盘的选择记录**（`embedding_service.model_health_snapshot`）。
+    `/ready` 跑在 API 进程里，API 进程**从不加载**嵌入模型（模型隔离在 worker），
+    也从来没有那段内存 —— 在这里调 `psutil` 量的是另一台机器/另一个时刻的可用内存，
+    答的不是"worker 为什么降级"。
+
+    ## 为什么降级不判 not-ready（写在这里，别改成 503）
+
+    降级时应用**照样能用**：笔记、检索、问答都在，只是语义通道退化（新内容只有
+    词法通道看得见、跨模型向量不可比）。把它做成 503 的后果是可预见的 ——
+    低内存机器上的实例被负载均衡摘掉，用户拿到的是"服务不可用"，比"检索变差"
+    严重得多。这与"队列深度只报告不判定""索引积压只报告不判定"是同一条判据：
+    **退化 ≠ 坏**，`/ready` 的否答案只留给"数据库连不上 / schema 没就绪"。
+    """
+
+    #: `ok` / `degraded` / `failed` / `unknown`（含义见 `model_health_snapshot`）
+    status: str
+    #: 生效模型是否与配置模型不同；`None` = 测不到（不是"没降级"）
+    degraded: Optional[bool] = None
+    #: 配置里写的模型（`EMBEDDING_MODEL`）
+    configured_model: str
+    #: worker 实际载入的模型名；`None` = 一个都没载入 / 读不到记录
+    effective_model: Optional[str] = None
+    #: 稳定原因码：`ok` / `insufficient_memory` / `load_failure` / `load_failed` /
+    #: `no_record` / `state_unreadable`
+    reason_code: str
+    #: **人读原因**（中文，例如"可用内存 3.1GB 低于阈值 4.0GB，改用降级模型 …"）。
+    #: 这一项就是为了让运维不必翻日志才知道"为什么降级"。
+    reason: str
+    #: 做选择时的可用内存（GB）与当时的阈值（GB）—— 读记录，不是现算
+    available_memory_gb: Optional[float] = None
+    min_free_memory_gb: Optional[float] = None
+    #: 记录写入时刻（worker 载入模型的那一刻）与来源码
+    decided_at: Optional[str] = None
+    source: str
+    #: 恒为 False：告警项，**不影响状态码**（仍 200，理由见类 docstring）。
+    #: 但它会让顶层 `status` 从 `ready` 变成 `warning`（见 `ReadinessResponse.checks_warnings`）——
+    #: "不影响状态码"与"没有任何消费方"是两件事，2026-11-25 之前这里恰恰是后者。
+    affects_readiness: bool = False
+
+
+class MissingEmbeddingHealth(BaseModel):
+    """`/ready` 健康项：**一条向量都没有的 chunk 数**（任务 A）
+
+    ## 口径（与 `index.pending_embeddings` **故意不同**，不要互相换算）
+
+    | 项 | 数什么 | 排除什么 |
+    |---|---|---|
+    | `index.pending_embeddings` | "还要补多少活"：没算过 **或** 模型与配置不符 | **排除**回收站笔记的 chunk |
+    | `checks.chunks_missing_embedding` | "多少内容在向量通道里完全看不见"：`has_embedding=0` **或** `embedding IS NULL` | 什么都不排除（**含**回收站行） |
+
+    两个数字不相等不是 bug：一个回答调度器"还剩多少活"，一个回答"语义检索缺口
+    有多大"。混用会让"回收站里有 3 条没向量"看起来像"检索坏了"。
+
+    ## 阈值（`ready_missing_embedding_warn_threshold`，默认 100）
+
+    为什么是 100 而不是 0：补嵌入是 **beat 每 30 分钟一轮、单轮上限
+    `BACKFILL_ROUND_LIMIT=100` 条**（`tasks/celery_app.py:252-254`、
+    `tasks/embedding_tasks.py:557`）。刚导入一篇新笔记时这 100 条以内的缺口**只是
+    一轮内的正常滞后**，把它当告警等于让指标常在报警 —— 常在报警的指标没人看。
+    **超过一轮产能**才是"补不上"：那时缺口会持续增长，而本轮任务 A 的存在理由
+    正是这件事此前**没有任何用户可见面**。
+
+    ## 为什么它也不判 not-ready
+
+    缺向量说明"这些内容只被 BM25 检索到"，不说明实例不能服务（与
+    `index.pending_embeddings` 同一条判据）。真要说"坏"，坏的是补嵌入的产能，
+    不是这个 API 实例。
+    """
+
+    #: `ok`（≤ 阈值）/ `backlog`（> 阈值）/ `unknown`（数不到）
+    status: str
+    #: `has_embedding=0 OR embedding IS NULL` 的行数；`None` = 测不到（不是 0）
+    count: Optional[int] = None
+    #: 告警阈值（来自配置，随响应下发，免得看板与后端各记一份）
+    threshold: int
+    #: 人读说明（含"超过一轮产能"这类可操作的解释）
+    reason: str
+    source: str
+    affects_readiness: bool = False
+
+
+class ShadowOrphanHealth(BaseModel):
+    """`/ready` 健康项：**影子孤儿**（任务 B）
+
+    ## 什么是影子孤儿（三桶，互不重叠）
+
+    | 桶 | 判定 | 为什么是孤儿 |
+    |---|---|---|
+    | `quizzes_without_note` | `is_shadow=1 AND note_id IS NULL` | 清理与转正**都按 note_id 走**，`note_id` 为 NULL 的题既不在删除集合里、也永远匹配不到任何一篇笔记 ⇒ 谁也删不掉它 |
+    | `cards_without_note` | `is_shadow=1 AND note_id IS NULL` | 同上：`cleanup_shadow_cards` / `promote_shadow_cards` 都要 note_id |
+    | `blocked_shadow_cards` | `is_shadow=1 AND note_id IS NOT NULL`，且名下挂着至少一道上面那种题 | 卡本身有 note_id，但 `cleanup_shadow_cards` 会把"挡路的题"算进来 ⇒ 这张卡**每轮都被跳过**，永久留在 `skipped_cards` 里 |
+
+    第三种是本轮新增的可见面：它是一张**看得见 note、却永远清不掉的影子卡**，
+    此前只能靠翻 worker 日志里的 `skipped_cards` 才发现。
+
+    ## `total` 的口径
+
+    `total = ① + ②`，即**可按 note_id 清理掉的行数**；`blocked_shadow_cards`
+    单独一列、**不**并入 `total`（那张卡本身有归属、也是用户看得见的行，并进来会让
+    这个数与本仓库 `scripts/audit_quiz_orphans.py` 的 `shadow_orphan_total`
+    —— 同样只数"题 + 卡" —— 对不上）。
+
+    ## 为什么也不判 not-ready
+
+    影子行对用户**不可见**（`review_service` 的到期查询过滤 `is_shadow`），
+    它们不改变任何用户可见结果，只污染"重跑理解的清理路径"。判 not-ready 会把
+    一次数据卫生问题升级成一次服务中断。
+    """
+
+    #: `ok`（三桶全 0）/ `orphaned` / `unknown`
+    status: str
+    quizzes_without_note: Optional[int] = None
+    cards_without_note: Optional[int] = None
+    blocked_shadow_cards: Optional[int] = None
+    #: 三桶之和；`None` = 测不到
+    total: Optional[int] = None
+    reason: str
+    source: str
+    affects_readiness: bool = False
+
+
+class ReadinessChecks(BaseModel):
+    """`/ready` 的**独立健康项**容器（每项都能单独告警，不合并成一个布尔）
+
+    三项的共同约定：
+
+    1. **独立**：各自有 `status` 与 `reason`（人读）/`reason_code`（稳定码），
+       看板可以只对其中一项报警；
+    2. **`affects_readiness` 恒为 False**：它们都是"退化"而不是"不能干活"，
+       状态码只由数据库决定（理由见各自 docstring）。2026-11-25 起它们**有**消费方：
+       任一项非 `ok` 都会让顶层 `status` 变成 `"warning"` + `checks_warnings > 0`
+       （仍 200）—— "不影响状态码"不等于"没人读"；
+    3. **测不到 ≠ 没问题**：读不到时是 `status="unknown"` + `count/degraded=None`，
+       不是 0 / False（与 `QueueDepth.depth` 记 None 而非 0 同一条原则）。
+    """
+
+    embedding_model_degraded: EmbeddingModelHealth
+    chunks_missing_embedding: MissingEmbeddingHealth
+    shadow_orphans: ShadowOrphanHealth
+
+
 class ReadinessResponse(BaseModel):
     """`GET /ready` 的响应（200 与 503 **共用同一形状**）
 
     失败时保持同样的字段结构，探针与看板才能用一套解析逻辑同时处理两种情况
     （需要分支的只有 `status` 与状态码本身）。
+
+    `checks` 是 2026-11-23 新增的**三个独立健康项**（见 `ReadinessChecks`）：
+    它们全都 `affects_readiness=False` —— 只告警、不决定状态码。
+    `database` / `queue` / `index` 三段的形状**一个字都没动**（前端与看板兼容）。
+
+    ## `status` 自 2026-11-25 起是**三态**：`ready` / `warning` / `not_ready`
+
+    改造前它只有两态（`ready` / `not_ready`），且**只由 `db_ok` 决定**：
+    `checks` 里三项算出来的 `backlog` / `degraded` / `orphaned` / `unknown`
+    **没有任何消费方** —— 实测 `chunks_missing_embedding=0/100/471` 三态
+    全部 HTTP 200 + `status:"ready"`，而真库此刻 `embedding_model.json` 就是
+    `degraded:true`（`bge-m3` → `bge-small-zh-v1.5`，内存 2.73GB < 4.0GB）。
+    一个"永远绿"的顶层字段等于没有顶层字段，探针/看板的告警分支永远走不到。
+
+    现在：
+
+    | `status` | 状态码 | 何时 |
+    |---|---|---|
+    | `ready` | 200 | 库可用 **且** `checks_warnings == 0` |
+    | `warning` | **200** | 库可用，但有非绿健康项（退化/积压/孤儿/测不到） |
+    | `not_ready` | 503 | 库不可达或 schema 未就绪 |
+
+    ⚠️ `warning` **仍然 200**：这三项都是"退化"而不是"不能干活"
+    （与 `index.pending_embeddings`、队列深度同一条判据）。把它们做成 503
+    会让低内存机器被负载均衡摘掉 —— 那正是 2026-11-23 明确拒绝过的取舍。
+    `affects_readiness` 因此保持恒为 False（它表达的是"是否影响状态码"），
+    而"顶层有没有非绿信号"由 `checks_warnings` 承担 —— 两者不是同一件事。
     """
 
+    #: `ready` / `warning` / `not_ready`（三态语义见类 docstring）
     status: str
     app: str
     database: DatabaseCheck
     queue: QueueDepth
     index: IndexBacklog
+    checks: ReadinessChecks
+    #: `checks` 里**非绿**的项数（`status != "ok"`，含 `unknown`：测不到 ≠ 没问题）。
+    #: `0` 才代表`status == "ready"`；它 >0 时 `status` 是 `"warning"` 且**仍回 200**
+    checks_warnings: int = 0
+    #: 一句话摘要：`"3/3 项 ok"` 或 `"2 项非绿：chunks_missing_embedding=backlog、…"`
+    checks_summary: str = ""
 
 
 #: Celery 默认队列名。`tasks/celery_app.py` **没有**覆盖 `task_default_queue`
@@ -528,6 +748,124 @@ async def _vector_model_snapshot() -> tuple[Optional[Dict[str, int]], Optional[D
     models = {str(m or "unknown"): int(c) for m, c in model_rows}
     dims = {str(d if d is not None else "unknown"): int(c) for d, c in dim_rows}
     return models, dims
+
+
+async def _missing_embedding_count() -> tuple[Optional[int], str]:
+    """一条向量都没有的 chunk 数（`has_embedding=0` **或** `embedding IS NULL`）
+
+    ## 口径（与 `index.pending_embeddings` 故意不同，见 `MissingEmbeddingHealth`）
+
+    - 本函数：`has_embedding = false OR embedding IS NULL` —— "向量通道里完全看不见"
+    的行数，**含回收站**（回收站里的笔记仍占着 chunks 行，但确实没有向量）；
+    - `_pending_embedding_count()`：走 `_pending_counts`（调度器口径）——
+      "还要补多少活"，**排除回收站**、且把"模型与配置不符"也算进来。
+
+    两者不相等是设计，不是漂移：一个给调度器看，一个给"检索缺口有多大"看。
+    把两者强行对齐过一次（2026-11-16 第三轮审计）是**另一个**问题（两个数字都
+    声称是待补），本函数刻意不复用那条口径。
+
+    ⚠️ 只读查询（就绪探针会被高频调用，探针绝不能成为数据变更的来源）。
+
+    Returns:
+        (行数, 来源)；测不到时行数为 `None`、来源是原因码
+    """
+    from sqlalchemy import func, or_, select
+
+    from .models.chunk import Chunk
+
+    try:
+        session_factory = get_session_factory()
+        async with session_factory() as session:
+            value = (
+                await session.execute(
+                    select(func.count())
+                    .select_from(Chunk)
+                    .where(
+                        or_(
+                            Chunk.has_embedding.is_(False),
+                            Chunk.embedding.is_(None),
+                        )
+                    )
+                )
+            ).scalar_one()
+    except Exception as exc:
+        logger.warning("就绪检查：缺向量 chunk 计数失败 | %s: %s", type(exc).__name__, exc)
+        return None, "chunks_unavailable"
+    return int(value or 0), "chunks_missing_vectors"
+
+
+async def _shadow_orphan_snapshot() -> tuple[Optional[Dict[str, int]], str]:
+    """影子孤儿三桶计数（任务 B，判据见 `ShadowOrphanHealth`）
+
+    三桶互不重叠，加起来才是"需要人管一次"的行数：
+
+    1. `is_shadow=1 AND note_id IS NULL` 的**题**：清理与转正都按 note_id 走，
+       这类题永远匹配不到任何笔记 ⇒ 谁也删不掉；
+    2. `is_shadow=1 AND note_id IS NULL` 的**卡**：同上；
+    3. `note_id` 尚存、但名下挂着至少一道第 1 类题的**影子卡**：卡本身有归属，
+       可 `cleanup_shadow_cards` 把这类题算作"挡路"⇒ 每轮都被跳过，
+       永久留在 `skipped_cards` 里（本项就是它的第一个可见面）。
+
+    ⚠️ 只读查询；`is_shadow` 是本轮用到的列，老库上若还没加，会抛异常 ⇒ 走
+    `shadow_unavailable` 返回"测不到"（不是 0）。
+
+    Returns:
+        ({quizzes_without_note, cards_without_note, blocked_shadow_cards, total}, 来源码)
+    """
+    from sqlalchemy import exists, func, select
+
+    from .models.knowledge_card import KnowledgeCard
+    from .models.quiz_item import QuizItem
+
+    orphan_quiz = select(QuizItem.id).where(
+        QuizItem.is_shadow.is_(True),
+        QuizItem.note_id.is_(None),
+        QuizItem.card_id == KnowledgeCard.id,
+    )
+
+    try:
+        session_factory = get_session_factory()
+        async with session_factory() as session:
+            quizzes = (
+                await session.execute(
+                    select(func.count())
+                    .select_from(QuizItem)
+                    .where(QuizItem.is_shadow.is_(True), QuizItem.note_id.is_(None))
+                )
+            ).scalar_one()
+            cards = (
+                await session.execute(
+                    select(func.count())
+                    .select_from(KnowledgeCard)
+                    .where(KnowledgeCard.is_shadow.is_(True), KnowledgeCard.note_id.is_(None))
+                )
+            ).scalar_one()
+            blocked = (
+                await session.execute(
+                    select(func.count())
+                    .select_from(KnowledgeCard)
+                    .where(
+                        KnowledgeCard.is_shadow.is_(True),
+                        KnowledgeCard.note_id.is_not(None),
+                        exists(orphan_quiz),
+                    )
+                )
+            ).scalar_one()
+    except Exception as exc:
+        logger.warning("就绪检查：影子孤儿计数失败 | %s: %s", type(exc).__name__, exc)
+        return None, "shadow_unavailable"
+
+    counts = {
+        "quizzes_without_note": int(quizzes or 0),
+        "cards_without_note": int(cards or 0),
+        "blocked_shadow_cards": int(blocked or 0),
+    }
+    # `total` = **可清理的孤儿行数**（题 + 卡）。刻意**不**把"被挡住的影子卡"并进来：
+    # 那张卡有 note_id、也是用户看得见归属的行，它只是清理路径被挡住 —— 并进来会让
+    # 总数与 `scripts/audit_quiz_orphans.py` 的 `shadow_orphan_total`（同样只数题+卡）
+    # 对不上，而"两个数字各说各话"正是这个仓库踩过最多次的坑。
+    counts["total"] = counts["quizzes_without_note"] + counts["cards_without_note"]
+    return counts, "shadow_orphans"
 
 
 def _broker_queue_depth(cfg: Settings) -> tuple[Optional[int], str]:
@@ -814,12 +1152,11 @@ def create_app(config: Optional[Settings] = None) -> FastAPI:
     # 完全没变（ErrorHandler 仍是 AppError 唯一的捕获者；RequestContext 仍在
     # 外侧把 4xx/5xx 记进访问日志）。
     #
-    # ⚠ 已知不一致（**本次未修**，另立任务）：RateLimitMiddleware 注册得比
-    # RequestContextMiddleware 更晚 ⇒ 它实际在最外层，跑在请求上下文注入**之前**。
-    # 后果是 `rate_limit._client_key` 读不到 `context.get_user_id()`，
-    # "按已认证用户计数"那条分支从未生效（一直按 IP 计数，即上面的注释原文
-    # "限流器因此能读到已认证用户"与事实相反）；它返回的 429 里
-    # `request_id` 也恒为 None。属行为变更，需要单独评估再动。
+    # ✅ 已修（2026-11 审计 06-M2 / 03-V7）：RateLimitMiddleware 已挪到
+    # RequestContextMiddleware **内侧**（注册顺序见下方，后注册者在外层）——
+    # "按已认证用户计数"的分支自此真正生效，429 响应带 X-Request-ID 并进访问日志。
+    # 已评估的行为变化：同一 NAT 后多个用户不再共享一个 IP 桶（这正是修复目的）；
+    # 预检 OPTIONS 依旧会经过限流（与换序前一致，无回归）。
     # ===================================================================
 
     # 最内层用户中间件：统一错误渲染器
@@ -833,9 +1170,10 @@ def create_app(config: Optional[Settings] = None) -> FastAPI:
         allow_methods=["*"],  # 允许所有 HTTP 方法
         allow_headers=["*"],  # 允许所有请求头
     )
-    app.add_middleware(RequestContextMiddleware)
-    # 最外层用户中间件：限流（越早拒绝越省事）
     app.add_middleware(RateLimitMiddleware)
+    # 最外层用户中间件：请求上下文（2026-11 审计 06-M2 换序：限流必须在
+    # RequestContext **内侧**才能读到 user_id，429 也才带 X-Request-ID）
+    app.add_middleware(RequestContextMiddleware)
 
     app.add_exception_handler(HTTPException, http_exception_handler)
     app.add_exception_handler(RequestValidationError, validation_exception_handler)
@@ -884,6 +1222,29 @@ def create_app(config: Optional[Settings] = None) -> FastAPI:
         **索引积压**（`index.pending_embeddings`：还没补向量的 chunk 数）同样是报告项：
         它说明检索质量暂时降级（这些内容只被 BM25 检索到），不说明实例坏了。
 
+        **`checks` 里的三项（2026-11-23）**同样是报告项，且**各有独立的 status**：
+
+        - `embedding_model_degraded`：当前生效的嵌入模型是否已降级（读 worker 落盘的
+          选择记录，不在 `/ready` 里现算内存）；
+        - `chunks_missing_embedding`：一条向量都没有的 chunk 数（阈值
+          `ready_missing_embedding_warn_threshold`）；
+        - `shadow_orphans`：影子孤儿三桶计数。
+
+        三项都 `affects_readiness=False`：退化/脏数据 ≠ 不能干活，理由见各自 docstring。
+        只有"数据库连不上 / schema 没就绪"才 503 —— 与队列深度、索引积压同一条判据。
+
+        ## 2026-11-25：这三项**不再是没人读的字段**
+
+        改造前顶层 `status` 只由 `db_ok` 决定，于是三项算出来的 `backlog` /
+        `degraded` / `orphaned` / `unknown` 没有任何消费方（实测三种缺向量态
+        全部 200 + `ready`，而真库此刻模型就是降级的）。现在顶层是三态：
+
+        - `ready`（200）：库可用且 `checks_warnings == 0`；
+        - `warning`（**200**）：库可用但有非绿项，摘要见 `checks_summary`；
+        - `not_ready`（503）：库不可达或 schema 未就绪。
+
+        `warning` 仍是 200 是刻意的：退化/积压不该让实例被摘流量。
+
         不需要认证（探针不会带 Token），因此响应里只有稳定的状态与原因码，
         不含异常文本、库路径等内部信息。
         """
@@ -903,8 +1264,102 @@ def create_app(config: Optional[Settings] = None) -> FastAPI:
             None if vector_models is None or vector_dims is None else len(vector_models) > 1 or len(vector_dims) > 1
         )
 
+        # ---- 三个独立健康项（2026-11-23）----
+        #
+        # 模型降级**不依赖数据库**：那条记录是 worker 落盘的（`data/state/`），
+        # 所以库挂了也照样能报 —— 而"库挂了的时候更该知道 worker 是不是降级了"。
+        from .services.embedding_service import model_health_snapshot
+
+        model_health = model_health_snapshot()
+
+        missing_count, missing_source = await _missing_embedding_count() if db_ok else (None, "database_unavailable")
+        threshold = int(getattr(cfg_now, "ready_missing_embedding_warn_threshold", 100))
+        if missing_count is None:
+            missing_status = "unknown"
+            missing_reason = "数不到（数据库不可用或 chunks 查询失败）：不知道 ≠ 没有缺口"
+        elif missing_count > threshold:
+            missing_status = "backlog"
+            missing_reason = (
+                f"缺向量 {missing_count} 条 > 阈值 {threshold}：补嵌入每 30 分钟一轮、"
+                f"单轮上限 {threshold} 条，超过一轮产能说明补不上（这些内容只有词法通道）"
+            )
+        else:
+            missing_status = "ok"
+            missing_reason = f"缺向量 {missing_count} 条 ≤ 阈值 {threshold}（一轮补嵌入的产能之内，属正常滞后）"
+
+        shadow_counts, shadow_source = await _shadow_orphan_snapshot() if db_ok else (None, "database_unavailable")
+        if shadow_counts is None:
+            shadow_status = "unknown"
+            shadow_reason = "数不到（数据库不可用或 is_shadow 列不存在）：不知道 ≠ 没有孤儿"
+            shadow_payload = {
+                "quizzes_without_note": None,
+                "cards_without_note": None,
+                "blocked_shadow_cards": None,
+                "total": None,
+            }
+        else:
+            shadow_payload = shadow_counts
+            if shadow_counts["total"] == 0:
+                shadow_status = "ok"
+                shadow_reason = "没有影子孤儿（note_id 为 NULL 的影子行 0 条）"
+            else:
+                shadow_status = "orphaned"
+                shadow_reason = (
+                    f"影子孤儿 {shadow_counts['total']} 条（题 {shadow_counts['quizzes_without_note']} / "
+                    f"卡 {shadow_counts['cards_without_note']} / 被永久挡住的影子卡 "
+                    f"{shadow_counts['blocked_shadow_cards']}）：它们按 note_id 清理不到，"
+                    "清理办法见 scripts/cleanup_shadow_orphans.py（默认 dry-run）"
+                )
+
+        checks = ReadinessChecks(
+            embedding_model_degraded=EmbeddingModelHealth(**model_health),
+            chunks_missing_embedding=MissingEmbeddingHealth(
+                status=missing_status,
+                count=missing_count,
+                threshold=threshold,
+                reason=missing_reason,
+                source=missing_source,
+            ),
+            shadow_orphans=ShadowOrphanHealth(
+                status=shadow_status,
+                reason=shadow_reason,
+                source=shadow_source,
+                **shadow_payload,
+            ),
+        )
+
+        # ---- 三项健康项**终于有消费方**（2026-11-25，成本/就绪审计）----
+        #
+        # 判据一句话：`status != "ok"` 就算一个告警（`unknown` 也算 ——
+        # "测不到 ≠ 没问题"，与 `count=None` / `degraded=None` 同一条原则）。
+        # 只数项数、不合成布尔：看板要能点名是哪一项（点名就在 `checks_summary` 里）。
+        warnings = [
+            (name, str(item.get("status")))
+            for name, item in checks.model_dump().items()
+            if str(item.get("status")) != "ok"
+        ]
+        if db_ok:
+            status_text = "warning" if warnings else "ready"
+        else:
+            # 库挂了就是不能干活 —— 此时"有几项告警"不重要（也数不全：
+            # 两项依赖库的健康项只能报 unknown），顶层不给 warning 以免被读成"还能服务"
+            status_text = "not_ready"
+        checks_summary = (
+            f"{len(checks.model_dump()) - len(warnings)}/{len(checks.model_dump())} 项 ok"
+            if not warnings
+            else f"{len(warnings)} 项非绿：" + "、".join(f"{name}={value}" for name, value in warnings)
+        )
+        # 阈值之内的缺向量**不算告警**（`ready_missing_embedding_warn_threshold` 的语义：
+        # 一轮补嵌入的产能之内是正常滞后，做成告警只会让指标常在报警），
+        # 但它也不是"零缺口" —— 摘要里如实写出来，免得顶层那句话被读成"一条都没缺"。
+        if not warnings and checks.chunks_missing_embedding.count:
+            checks_summary += (
+                f"（其中缺向量 {checks.chunks_missing_embedding.count} 条 ≤ 阈值"
+                f" {checks.chunks_missing_embedding.threshold}，属一轮内的正常滞后）"
+            )
+
         payload = ReadinessResponse(
-            status="ready" if db_ok else "not_ready",
+            status=status_text,
             app=cfg.app_name,
             database=DatabaseCheck(
                 status="ok" if db_ok else "error",
@@ -926,8 +1381,14 @@ def create_app(config: Optional[Settings] = None) -> FastAPI:
                 vector_dims=vector_dims,
                 degraded=degraded,
             ),
+            checks=checks,
+            checks_warnings=len(warnings),
+            checks_summary=checks_summary,
         )
+
         return JSONResponse(
+            # ⚠️ `warning` **仍然 200**：退化 ≠ 坏（理由见 `ReadinessResponse` 的说明）。
+            # 只有"库不可达 / schema 没就绪"才 503。
             status_code=200 if db_ok else 503,
             content=payload.model_dump(),
         )

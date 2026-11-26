@@ -2,7 +2,11 @@
 
 ## 这里放什么
 
-`LLMService` 上的 14 个**业务方法**：每个方法负责"把提示词 + 数据组装成一次
+`LLMService` 上的 **11 个**业务方法（`summarize_chapter` / `extract_knowledge_points` /
+`generate_questions` / `generate_questions_batch` / `rag_answer` /
+`create_understanding_session` / `create_question_session` /
+`create_combined_analysis_session` / `generate_extension_knowledge` /
+`infer_card_relations` / `grade_short_answer`）：每个方法负责"把提示词 + 数据组装成一次
 请求，再把模型的回答解析成结构化结果"。提示词本身在 `prompts.py`，
 调用策略（重试/限流/配额/缓存/记账）在 `gateway.py`。
 
@@ -13,7 +17,7 @@
 
 ## 为什么用混入（mixin）而不是模块级函数
 
-调用方（15 个模块 + 前端 API）写的是 `service.generate_questions(...)`。
+调用方写的是 `service.generate_questions(...)`。
 改成 `scenes.generate_questions(service, ...)` 要动所有调用点，
 而**收益完全相同** —— 这是 4.1 搬迁时定下的原则：能不动调用方就不动。
 
@@ -22,7 +26,16 @@
 本模块**不得**出现传输与治理的符号（`httpx`、`get_llm_client`、`record_call`、
 `asyncio.sleep`、限流/信号量）。要发请求就 `await self.chat(...)` ——
 那条路径上的重试、限流、配额、缓存、记账全部由网关负责。
-`tests/test_llm_gateway.py::TestSingleEntryPoint` 会静态检查这一点。
+`tests/test_llm_gateway.py::TestSingleEntryPoint` 会静态检查这一点（A4/D1a 起
+扫描面是**整个 `app/`**，不再只是本文件与 `llm_service.py`）。
+
+## 每个 `self.chat(...)` 都必须带 `scene=`
+
+`scene` 是账本里"谁在花钱"的唯一维度（A4 / P1-8）。漏传的后果不是报错，
+而是真库里多出一批 `scene IS NULL` 的调用：token 花了、钱花了、却**归不到
+任何场景**（实测 93 行 / 1.70M token / 全库 37.8%）。新增方法时请照抄
+`create_understanding_session` 的写法，并在 `prompts.SCENE_PROMPTS` 里登记
+"这个 scene 对应哪份提示词"—— 否则 `llm_calls.prompt_version` 会是 NULL。
 """
 
 import json
@@ -75,9 +88,7 @@ class SceneMethods:
         messages = summarize_chapter_messages(chapter_title, chapter_content)
         return await self.chat(messages, temperature=0.3, max_tokens=1024, scene="summarize_chapter")
 
-    async def extract_knowledge_points(
-        self, chapter_title: str, chapter_content: str
-    ) -> List[Dict[str, Any]]:
+    async def extract_knowledge_points(self, chapter_title: str, chapter_content: str) -> List[Dict[str, Any]]:
         """
         从章节中提取知识点（返回结构化 JSON）
 
@@ -105,7 +116,12 @@ class SceneMethods:
             # 且会放大超时/成本；此处使用截断重试放大上限，实测多数场景 16K 内即可完成，见 docs/decisions.md#F-33。
             max_tokens=settings.llm_json_max_tokens_ceiling,
             response_format={"type": "json_object"},
-            scene="extract_knowledge",
+            # ⚠️ 曾经与多轮理解会话共用 `"extract_knowledge"`（A4 修）：
+            # 那个 scene 名对应的是 `understanding_session` 的提示词，而这条路径
+            # 用的是 `extract_knowledge_points`。两个完全不同的调用混在一个桶里，
+            # 账本上"这个场景花了多少钱"就再也拆不开，`prompt_version` 也会指错。
+            # 现在 scene 与提示词名一一对应（见 `prompts.SCENE_PROMPTS`）。
+            scene="extract_knowledge_points",
         )
 
         try:
@@ -171,7 +187,10 @@ class SceneMethods:
             temperature=0.5,
             max_tokens=settings.llm_json_max_tokens,
             response_format={"type": "json_object"},
-            scene="generate_questions",
+            # ⚠️ 曾经与多轮出题会话撞名（A4 修）：`generate_questions` 这个 scene
+            # 现在专指**产品主路径**（`create_question_session` 的多轮会话）。
+            # 单卡出题是另一份提示词（`generate_questions`），且 `app/` 内无调用方。
+            scene="generate_questions_single",
         )
 
         try:
@@ -225,7 +244,7 @@ class SceneMethods:
         # 构建批量知识点文本
         cards_text = ""
         for i, card in enumerate(cards):
-            cards_text += f"\n--- 知识点 {i+1} ---\n"
+            cards_text += f"\n--- 知识点 {i + 1} ---\n"
             cards_text += f"标题：{card['title']}\n"
             cards_text += f"类型：{card['card_type']}\n"
             cards_text += f"内容：{card['content'][:500]}\n"
@@ -237,7 +256,8 @@ class SceneMethods:
             temperature=0.5,
             max_tokens=settings.llm_json_max_tokens,
             response_format={"type": "json_object"},
-            scene="generate_questions",
+            # 批量出题与单卡出题/多轮出题会话是三份不同提示词，scene 不许共用（A4 修）
+            scene="generate_questions_batch",
         )
 
         try:
@@ -245,7 +265,8 @@ class SceneMethods:
         except json.JSONDecodeError:
             # 尝试从响应中提取 JSON
             import re
-            json_match = re.search(r'\{[\s\S]*\}', response)
+
+            json_match = re.search(r"\{[\s\S]*\}", response)
             if json_match:
                 try:
                     result = json.loads(json_match.group())
@@ -344,6 +365,7 @@ class SceneMethods:
         *,
         question_types: Optional[Dict[str, int]] = None,
         difficulty_mix: Optional[Dict[str, int]] = None,
+        per_card: Optional[int] = None,
         prompt_version: Optional[str] = None,
     ) -> ConversationSession:
         """
@@ -353,20 +375,31 @@ class SceneMethods:
         避免不同批次的题目重复或雷同。
 
         Args:
-            question_types: `{题型: 道数}`。空 ⇒ 用 `PROMPT_VERSIONS` 里登记的
-                版本（当前是 v2）按**默认配比**出题
+            question_types: `{题型: 道数}`。空 ⇒ 只写"按卡片出题"，不写配比段
+                （v1 键下配比**不生效**，见 `QUESTION_PROMPT_BUILDERS`）
             difficulty_mix: `{难度: 道数}`；空 ⇒ 不写难度段（由模型自定）
-            prompt_version: 显式指定 `"1"` / `"2"` / `"3"`。**A3′ 的对比实验靠它** ——
-                它让"三版同时存在"成为可能，而不是改一次文本就再也拿不到旧版。
-                `None` ⇒ 用 `PROMPT_VERSIONS` 登记的那一版。
+            per_card: 每个知识点最多几道题。**只有 v4（`"6"`）用它** ——
+                B2（2026-11-22）：额度必须显式写进提示词，否则会被单卡吃掉
+                （真库现状是"每卡 1.00 道"，那正是 v1 的隐含额度，从没写出来过）。
+                v1/v2/v3 收下但忽略（文本逐字节不变）。
+            prompt_version: 显式指定 `"1"` / `"4"` / `"5"` / `"6"`。
+                前三个对应 v1/v2/v3 文本，`"6"` 是 B2 落地的 v4 文本
+                （考点/难度特征/干扰项错误类型/自检/`shortfall`）。
+                **A3′ 的对比实验靠它** —— 它让"多版同时存在"成为可能，
+                而不是改一次文本就再也拿不到旧版。
+                `None` ⇒ 用 `DEFAULT_QUESTION_PROMPT_VERSION`（当前是 `"1"`，
+                切默认由 B3 做）。⚠️ `"2"` / `"3"` 已退役（`"2"`/`"3"` 是 `rag_answer`
+                的版本号），传进来会打 WARNING 并退回默认版。
 
-        ⚠️ 题型/难度是**会话级**的（写在 system prompt 里），不是逐批的：
+        ⚠️ 题型/难度/每卡上限都是**会话级**的（写在 system prompt 里），不是逐批的：
         `ConversationSession` 只在创建时设一次 system prompt，之后每批只是追问。
-        所以"本批要出几道什么题"必须由调用方在**建会话时**决定。
+        所以"本批要出几道什么题"必须由调用方在**建会话时**决定 —— 这也是
+        `understand_tasks` 按"批次 × 题型"各建一个会话的原因。
         """
         system_prompt = question_session_prompt(
             question_types=question_types,
             difficulty_mix=difficulty_mix,
+            per_card=per_card,
             locale=getattr(self, "_locale", None),
             version=prompt_version,
         )
@@ -377,6 +410,12 @@ class SceneMethods:
             max_tokens=settings.llm_json_max_tokens,
             response_format={"type": "json_object"},
             max_context_pairs=30,
+            # ⚠️ 这一行是 A4 / P1-8 的直接修复：漏传 scene 导致真库 93 行
+            # `llm_calls.scene IS NULL`（1.70M prompt token / 全库 37.8%
+            # 的 token 无法归因），而同一文件里的 `create_understanding_session`
+            # 是传了的 —— 对比 `:339` 就看得出来，是**遗漏**不是设计。
+            # 新增任何会话类都必须带 scene（`docs/ai-audit-2026-11.md` §9.3-3）。
+            scene="generate_questions",
         )
 
     def create_combined_analysis_session(self) -> ConversationSession:
@@ -478,7 +517,6 @@ class SceneMethods:
             logger.warning(f"卡片关系推断结果 JSON 解析失败: {response[:200]}")
             return []
 
-
     async def grade_short_answer(
         self,
         question: str,
@@ -562,8 +600,6 @@ class SceneMethods:
         # verdict 仍然"认不出来就返回 None"（不猜），这是不能妥协的一条。
         outcome = validate_items([result], GradeResult, source="grade_short_answer")
         if not outcome.valid:
-            logger.warning(
-                "简答判分结果不可用（按未判分处理）: %s", outcome.summary()
-            )
+            logger.warning("简答判分结果不可用（按未判分处理）: %s", outcome.summary())
             return None
         return outcome.valid[0].model_dump()

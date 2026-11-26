@@ -47,8 +47,6 @@ NOTE_NOT_FOUND = "NOTE_NOT_FOUND"
 #: 与 `NOTE_NOT_FOUND` 同一口径：不泄露"这个 id 存在"。
 QA_SESSION_NOT_FOUND = "QA_SESSION_NOT_FOUND"
 
-#: B2：反馈端点找不到该轮（或不属于当前用户 —— 两者刻意不区分，避免泄露存在性）
-QA_TURN_NOT_FOUND = "QA_TURN_NOT_FOUND"
 #: 会话在这个入口不该被续聊（surface / note_id 不匹配）。**状态码仍是 404**（不泄露存在性），
 #: 但码不同：前端据此说"属于另一个入口"，而不是误报"对话已被删除"（第二轮审计 MINOR-4）。
 QA_SESSION_SURFACE_MISMATCH = "QA_SESSION_SURFACE_MISMATCH"
@@ -179,9 +177,9 @@ GRAPH_SUGGESTION_FAILED = "GRAPH_SUGGESTION_FAILED"
 # ---- 知识卡片 / 联合分析 ----
 # 卡片不存在或无权访问（复习与卡片接口共用）
 CARD_NOT_EXTENSION = "CARD_NOT_EXTENSION"
-CARD_CATEGORY_INVALID = "CARD_CATEGORY_INVALID"
-# 笔记-资料关联不存在或无权访问
-NOTE_MATERIAL_LINK_NOT_FOUND = "NOTE_MATERIAL_LINK_NOT_FOUND"
+# （2026-11-19 C1：CARD_CATEGORY_INVALID / NOTE_MATERIAL_LINK_NOT_FOUND 随
+#  /knowledge/mastery 与 /knowledge/blind-spots 归档移除——
+#  复活配方见 docs/orphan-endpoints-archive.md。）
 # 笔记-资料联合分析失败
 COMBINED_EXTRACT_FAILED = "COMBINED_EXTRACT_FAILED"
 # 拓展卡片生成失败
@@ -213,6 +211,8 @@ CLEANING_MARKER_NOT_FOUND = "CLEANING_MARKER_NOT_FOUND"
 UNDERSTANDING_IN_PROGRESS = "UNDERSTANDING_IN_PROGRESS"
 # 笔记还没有知识卡片，需先跑理解管道
 UNDERSTANDING_NO_CARDS = "UNDERSTANDING_NO_CARDS"
+# 旧学习产物已清空、但理解任务投递失败（broker 不可用）—— 笔记落到可重试失败态
+UNDERSTANDING_DISPATCH_FAILED = "UNDERSTANDING_DISPATCH_FAILED"
 # 空问题（与 ask/understand SSE 事件里的 EMPTY_QUESTION 同义，沿用同一命名）
 EMPTY_QUESTION = "EMPTY_QUESTION"
 
@@ -288,6 +288,15 @@ GOAL_SCOPE_FOLDER_INVALID = "GOAL_SCOPE_FOLDER_INVALID"
 DAILY_REVIEW_LIMIT_REACHED = "DAILY_REVIEW_LIMIT_REACHED"
 # 题目不存在 / 不属于当前用户（或不属于指定笔记）
 REVIEW_QUIZ_NOT_FOUND = "REVIEW_QUIZ_NOT_FOUND"
+# 题目还在生成中（B1 影子题）：可以看见 id（例如过滤生效前已打开的页面）、
+# 但不能作答。与 `REVIEW_QUIZ_NOT_FOUND` **分开**的理由：用户的处置不同 ——
+# "不存在"不必再试，"还在生成"等一会儿再来就是。
+#
+# ⚠️ 为什么必须在**写路径**上单独给码而不是塞进 `REVIEW_QUIZ_NOT_FOUND`：
+# 影子题作答会写出 `ReviewLog`，而 `review_logs.quiz_id` 是 NO ACTION 外键
+# ⇒ 转正删影子行时整笔回滚。前端若把它当 404 处理会去"清理死题"，
+# 反而把一次正常的生成窗口当成数据损坏。
+REVIEW_QUIZ_NOT_READY = "REVIEW_QUIZ_NOT_READY"
 # 卡片不存在或无权访问
 CARD_NOT_FOUND = "CARD_NOT_FOUND"
 # 卡片尚未进入复习调度（review_states 无记录，无法自评）
@@ -296,6 +305,9 @@ CARD_REVIEW_STATE_UNAVAILABLE = "CARD_REVIEW_STATE_UNAVAILABLE"
 QUIZ_OPTIONS_REQUIRED = "QUIZ_OPTIONS_REQUIRED"
 # 复习提醒聚合失败（内部错误，详情只进日志）
 REVIEW_REMINDERS_FAILED = "REVIEW_REMINDERS_FAILED"
+# 设置页手动备份（2026-11 审计 02 数据资产缺口 → F1）：冷却与失败的显式错误
+BACKUP_RATE_LIMITED = "BACKUP_RATE_LIMITED"
+BACKUP_FAILED = "BACKUP_FAILED"
 
 
 class AppError(Exception):

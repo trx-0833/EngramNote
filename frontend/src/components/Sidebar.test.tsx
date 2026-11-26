@@ -76,8 +76,9 @@ function renderSidebar({ collapsed = false, mobileOpen = false }: RenderOptions 
 const DESTINATIONS = [
   '仪表盘',
   '今日学习',
+  '上传资料',
+  '答题复习',
   '卡片复习',
-  '今日资料',
   '项目',
   '学习评估',
   '学习目标',
@@ -224,7 +225,7 @@ describe('桌面形态不回归', () => {
  * "有时红有时绿"的假护栏。告警的消失改用人工核验（整文件跑一遍看 stderr）。
  */
 describe('可交互元素不嵌套（5.9）', () => {
-  it('★ 导航项按钮里不再套着按钮：上传入口与它是兄弟节点', () => {
+  it('★ 导航项按钮里不再套着按钮：上传入口已改为学习组一级导航项（C18）', () => {
     renderSidebar({ mobileOpen: true });
     const notesItem = screen.getByRole('button', { name: /笔记列表/ });
 
@@ -233,11 +234,12 @@ describe('可交互元素不嵌套（5.9）', () => {
       notesItem.querySelector('button, a, input, select, textarea, [role="button"]'),
     ).toBeNull();
 
-    const action = screen.getByRole('button', { name: '上传资料' });
-    expect(action.className).toContain(styles.sidebarItemAction);
-    // 同级 = 同一个行容器的两个孩子（+ 的位置由模块里的绝对定位负责）
-    expect(action.parentElement).toBe(notesItem.parentElement);
-    expect(action.parentElement?.className).toContain(styles.sidebarItemRow);
+    // C18（2026-11-20）：inline ↑ 快捷入口已移除，上传改为学习组一级导航项；
+    // 侧边栏不再有 sidebarItemAction 形态的上传按钮。
+    const uploadButtons = screen.queryAllByRole('button', { name: /上传/ });
+    for (const btn of uploadButtons) {
+      expect(btn.className).not.toContain('sidebarItemAction');
+    }
   });
 
   it('★ 侧边栏里任何可交互元素都不再套着可交互元素（不止笔记那一行）', () => {

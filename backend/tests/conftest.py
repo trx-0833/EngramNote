@@ -97,6 +97,18 @@ _SESSION_DB_DIR = tempfile.mkdtemp(prefix="engramnote-test-session-")
 _SESSION_DB_PATH = os.path.join(_SESSION_DB_DIR, "session.db")
 os.environ.setdefault("DATABASE_URL", f"sqlite+aiosqlite:///{_SESSION_DB_PATH}")
 
+# RAG 编码超时：生产默认 90 秒（`config.py` 的 `rag_encode_timeout_seconds`），
+# 但**测试环境没有 Celery worker**，`rag_service` 会 `task.get(90)` 死等满 90 秒
+# 才降级到 BM25。实测 `test_qa_scope_filter.py` 的 5 个用例因此耗 **272 秒**
+# （整个套件的 28%，且只有这 5 个用例 —— 见 2026-11-25 的套件测量）。
+#
+# 全仓**没有任何测试断言这个值**（`grep rag_encode_timeout tests/` 为空），
+# 所以钉成 1 秒不改变任何契约：降级路径照旧走，只是不用等满 90 秒。
+# 实测该文件 92.0s → 5.11s，5/5 全绿、断言一条未改。
+#
+# 要测"慢 worker 的降级时序"时，在**单个用例**里用 `monkeypatch.setenv` 覆盖即可。
+os.environ.setdefault("RAG_ENCODE_TIMEOUT_SECONDS", "1")
+
 
 def _cleanup_session_db() -> None:
     """进程退出时清理会话临时库（含 WAL 兄弟文件）"""
@@ -240,6 +252,27 @@ _REAL_DB_PATH = os.path.abspath(
     os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "data", "db", "engramnote.db")
 )
 
+
+def _points_at_real_db_url(url: str) -> bool:
+    """该 SQLAlchemy URL 是否指向**真实生产库**
+
+    单独抽出来是因为有两处守卫要用同一份判据（写守卫 + 连接守卫），
+    而"两份判据必然漂移"是这个仓库反复踩过的形态：一处认 `/backend/data/db/...`、
+    另一处认反斜杠版本，于是守卫看起来在、实际只挡住一半。
+
+    只认 sqlite：PostgreSQL 的测试隔离不在本守卫份内（当前路线是 SQLite，
+    见 AGENTS.md §3 与 docs/sqlite-single-writer.md）。
+    """
+    if not url.startswith("sqlite"):
+        return False
+    # 形如 sqlite+aiosqlite:///<repo>/backend/data/db/engramnote.db
+    path = url.split("///", 1)[-1]
+    try:
+        return os.path.abspath(path) == _REAL_DB_PATH
+    except Exception:
+        return False
+
+
 #: 判定 SQL 是否为写操作的语句首关键字（用于真实库写入守卫）
 _WRITE_KEYWORDS = (
     "insert",
@@ -353,6 +386,7 @@ def pytest_configure(config):
     config.addinivalue_line("markers", "slow: 耗时用例")
 
     _install_real_db_write_guard()
+    _install_real_db_engine_guard()
     _init_session_db()
     _sweep_stale_test_dbs()
 
@@ -447,14 +481,7 @@ def _install_real_db_write_guard() -> None:
             url = str(conn.engine.url)
         except Exception:
             return False
-        if not url.startswith("sqlite"):
-            return False
-        # 形如 sqlite+aiosqlite:///<repo>/backend/data/db/engramnote.db
-        path = url.split("///", 1)[-1]
-        try:
-            return os.path.abspath(path) == _REAL_DB_PATH
-        except Exception:
-            return False
+        return _points_at_real_db_url(url)
 
     def _guard(conn, cursor, statement, parameters, context, executemany):
         if _is_write(statement) and _points_at_real_db(conn):
@@ -469,6 +496,70 @@ def _install_real_db_write_guard() -> None:
     # 以 Engine 类为 target：pytest 插件阶段拿不到尚未创建的引擎实例，
     # 挂在类上即可覆盖此后新建的每一个引擎
     event.listen(Engine, "before_cursor_execute", _guard)
+
+
+def _install_real_db_engine_guard() -> None:
+    """**第二道防线**：测试进程根本不能**解析出**指向真实库的引擎（读也不行）
+
+    ## 为什么写守卫还不够（2026-11-23 M1）
+
+    上面的 `_install_real_db_write_guard` 只拦**写**语句。一条只读的 API 请求
+    （例如 `GET /api/llm/usage`、`GET /ready`）打到真实库时它完全不响 ——
+    而"报表数字不对"这种故障正是读侧才看得出来的形态：真库 `llm_calls` 里
+    有几千行历史数据，任何把测试读到真库上的用例都会得到一个**看起来正常、
+    但完全不是它自己造的那个库**的答案。
+
+    本轮排查的那条顺序相关失败（`/api/llm/usage?group_by=scene` 断言恰好 2 个分组）
+    就属于这一类：如果它读的是真库，分组数会是几十个 —— 症状与"断言写错了"
+    一模一样，而根因在隔离。
+
+    ## 为什么拦"数据库地址"而不是拦引擎构造函数
+
+    `app/database.py` 的**唯一**地址解析点是 `_db_url()`（`get_engine()`、`_sqlite()`、
+    `init_db()` 都经它），所以在那里拦一次就覆盖了全部路径 —— 包括那些
+    **在 import 时就捕获了 `async_session` / `engine` 代理**的模块
+    （例如 `app/tasks/reminder_tasks.py` 用的是模块级的 `async_session` 名字）；
+    只包 `get_engine` 会漏掉它们，因为 `_LazyProxy` 在 import 那一刻就把
+    原函数存进了 `_resolver`。
+
+    ## 为什么是抛错而不是静默重定向
+
+    静默把真库改指临时库会让"某个用例本来就该用临时库却没接 fixture"这件事
+    永远查不出来（行为看起来完全正常）。抛错的代价是会把**真的误配**当场暴露，
+    收益是任何"以为在测试、其实在动生产"的路径都变成一条可读的红色。
+
+    ## 兼容性
+
+    - `_db_url()` 是普通模块函数（不是 `lru_cache`），包装不改变任何缓存语义；
+    - 解析地址本身不建立连接（`create_async_engine` 是惰性的），所以这里判断
+      不会产生 I/O，也不会污染真实库；
+    - `settings` 仍然只有一份实例，包装只做读，不改状态。
+    """
+    from app import database as db_mod
+
+    original = db_mod._db_url
+    if getattr(original, "_engramnote_real_db_guard", False):
+        return  # 已安装（防止重复 pytest_configure 叠两层包装）
+
+    def _guarded_db_url() -> str:
+        url = original()
+        if _points_at_real_db_url(url):
+            raise RuntimeError(
+                "测试进程解析出了指向**真实生产库**的数据库地址 —— 已拦下（读/写都不允许）。\n"
+                f"  库路径: {_REAL_DB_PATH}\n"
+                f"  实际 URL: {url}\n"
+                "  成因几乎总是这两种之一：\n"
+                "    1) `DATABASE_URL` 被清空/未设置，于是 Settings.database_url 回落成\n"
+                "       真库默认路径（`config.get_database_url()` 的 else 分支）；\n"
+                "    2) 某个模块持有 import 时冻结的旧 `settings`，它的 database_url\n"
+                "       指向换库前的库（把该模块加进 conftest 的\n"
+                "       `_SETTINGS_BINDING_MODULES` 即可，见 tests/test_test_isolation.py）。\n"
+                "  该用例必须接 `test_db` fixture，或把 env 指到临时库后清缓存。"
+            )
+        return url
+
+    _guarded_db_url._engramnote_real_db_guard = True  # type: ignore[attr-defined]
+    db_mod._db_url = _guarded_db_url
 
 
 def pytest_collection_modifyitems(config, items):
@@ -557,6 +648,38 @@ def _reset_task_sync_session() -> None:
         loop.close()
 
 
+#: 持有模块级 `settings = get_settings()`，且**地址/连接由它决定**的模块
+#:
+#: 为什么要有这个名字（2026-11-23 M1）：此前这份清单是 `_refresh_module_settings`
+#: 里的一个内联 tuple —— 于是"新模块漏掉了"这件事**无法被断言**，只能靠人读代码。
+#: 抽成模块级常量后，`tests/test_test_isolation.py` 可以对着它做两件事：
+#:
+#:   1. 断言"凡是既持有模块级 settings、又消费 `get_database_url()` /
+#:      `get_session_factory()` 的模块**都**在这里"（AST 扫描全 `app/`，不靠人记）；
+#:   2. 断言清单里的模块在换库后确实被重绑到同一个新实例（防止"名字加了、逻辑没生效"）。
+#:
+#: ⚠️ 加模块进这里之前先确认它**只**读配置：清单里的模块在每次 `test_db` 收尾
+#: 都会拿到一个新实例，若某模块依赖"import 时冻结的那一份"（例如缓存了派生值），
+#: 重绑会让它的派生值与本实例不一致。`app.main` 就是这种"只读配置、不碰数据库地址"
+#: 的模块 —— 它被列出来是为了堵住"lifespan 里的 init_db 打到真库"这条**被怀疑**的
+#: 路径（实测不成立：`init_db()` 解析的是 `app.database` 的 settings，见
+#: `database.py::_db_url`），加进来是零成本的保险。
+_SETTINGS_BINDING_MODULES = (
+    "app.database",
+    "app.main",
+    "app.tasks.common",
+    "app.tasks.celery_app",
+    "app.tasks.convert_tasks",
+    "app.tasks.clean_tasks",
+    "app.tasks.understand_tasks",
+    "app.tasks.embedding_tasks",
+    "app.tasks.reminder_tasks",
+    "app.services.review_service",
+    # `note_service.py:564` 用 `settings.get_database_url()` 判断方言（sqlite/postgres）
+    "app.services.note_service",
+)
+
+
 def _refresh_module_settings() -> None:
     """把各模块级 `settings` 引用重新指向缓存里的**同一个**新实例
 
@@ -572,21 +695,15 @@ def _refresh_module_settings() -> None:
 
     这里统一刷新为同一个对象，避免"A 模块指向新实例、B 模块指向旧实例"
     这种更难排查的分叉。
+
+    清单本身是模块级常量 `_SETTINGS_BINDING_MODULES`（**可被测试断言**，
+    见 `tests/test_test_isolation.py`）：此前它是内联 tuple，漏掉一个模块
+    不会有任何东西变红 —— 这正是本轮要补的"防复发"。
     """
     from app.config import get_settings
 
     fresh = get_settings()
-    for module_name in (
-        "app.database",
-        "app.tasks.common",
-        "app.tasks.celery_app",
-        "app.tasks.convert_tasks",
-        "app.tasks.clean_tasks",
-        "app.tasks.understand_tasks",
-        "app.tasks.embedding_tasks",
-        "app.tasks.reminder_tasks",
-        "app.services.review_service",
-    ):
+    for module_name in _SETTINGS_BINDING_MODULES:
         module = sys.modules.get(module_name)
         if module is not None and hasattr(module, "settings"):
             module.settings = fresh
@@ -635,7 +752,46 @@ def test_db():
     finally:
         loop.close()
 
+    # 自检（2026-11-23 M1）：建完表立刻确认"接下来读写的就是这个临时库"。
+    #
+    # 为什么值得多花一次属性读取：一旦重置链路有一环失效（缓存没清、模块持有
+    # 旧 settings、env 没设），症状不是"报错"，而是**用例对着另一个库断言** ——
+    # 报表类的断言只会给出一个看起来正常、其实属于别的库的数字
+    # （本轮排查的 `/api/llm/usage?group_by=scene` 就是这种形态）。
+    # 在这里当场炸掉，报错会直接指向隔离链路，而不是被测业务逻辑。
+    engine_url = str(db_mod.get_engine().url).replace("\\", "/")
+    if "tmp_test" not in engine_url or _points_at_real_db_url(str(db_mod.get_engine().url)):
+        raise AssertionError(
+            "test_db 的隔离链路失效：建表用的是临时库，但当前引擎不指向它。\n"
+            f"  期望: {db_path}\n  实际: {engine_url}\n"
+            "  排查顺序：DATABASE_URL 是否被覆盖 → get_settings/get_engine 缓存是否清掉 → "
+            "`_SETTINGS_BINDING_MODULES` 是否漏了某个持有旧 settings 的模块。"
+        )
+
     yield db_mod.get_session_factory()
+
+    # 收尾自检（2026-11-23 M1）：用例执行期间库**不许被切走**。
+    #
+    # 为什么这条值得有：`get_engine()` / `get_session_factory()` 都是 `lru_cache`，
+    # 而清缓存是全局动作。若用例体内（或它在后台留下的线程/任务里）有一次
+    # `cache_clear()` + 重建，缓存就会在**本用例还在跑的时候**指回会话库/真库 ——
+    # 于是 `record_call` 写进的临时库与接口读的库不是同一个，症状是
+    # "分组少了一个/总数不对"，而库本身完全健康。这类失败单跑复现不了、
+    # 只在长跑里偶发，靠 traceback 永远看不出根因。
+    #
+    # 它同时保护收尾本身：下面 `dispose()` 的是**当前**引擎，切走了就会
+    # dispose 错对象、把真正的临时库文件留在磁盘上（Windows 上删不掉）。
+    current_url = str(db_mod.get_engine().url).replace("\\", "/")
+    expected_url = f"sqlite+aiosqlite:///{db_path}".replace("\\", "/")
+    if current_url != expected_url:
+        raise AssertionError(
+            "用例执行期间数据库被切走了：收尾时引擎已不指向本用例的临时库。\n"
+            f"  期望: {expected_url}\n  实际: {current_url}\n"
+            "  成因通常是用例体内（或它留下的后台线程/任务里）调用了 "
+            "`get_settings/get_engine/get_session_factory` 的 `cache_clear()` 却没有还原。\n"
+            "  症状：本用例的写与读落在**两个不同的库**上 —— 表现为分组/总数「少了一点」，"
+            "而单跑该文件永远复现不了。"
+        )
 
     # 释放临时库连接后再删除文件（Windows 上占用中的文件删不掉）。
     # 必须**两个引擎都释放**：database.py 的主引擎，以及 tasks/common.py

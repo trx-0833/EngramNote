@@ -1,0 +1,18 @@
+{
+  "case_id": "quiz-v1-battery-mixed-plan-advisory",
+  "content": "{\n  \"questions\": [\n    {\n      \"card_index\": 1,\n      \"question_type\": \"choice\",\n      \"difficulty\": \"easy\",\n      \"question\": \"关于浮充与均充的关系，下列说法正确的是哪一项？\",\n      \"answer\": \"B.日常运行依靠浮充维持，出现异常时才进行短时均充\",\n      \"options\": [\n        \"A.浮充和均充可以互相替代\",\n        \"B.日常运行依靠浮充维持，出现异常时才进行短时均充\",\n        \"C.日常运行依靠均充维持，出现异常时才进行短时浮充\",\n        \"D.均充应长期连续运行\"\n      ],\n      \"explanation\": \"浮充和均充不是替代关系：日常运行依靠浮充维持，出现异常时才进行短时均充。\"\n    },\n    {\n      \"card_index\": 2,\n      \"question_type\": \"choice\",\n      \"difficulty\": \"easy\",\n      \"question\": \"浮充和均充能否互相替代？\",\n      \"answer\": \"C.不能，日常靠浮充维持，异常时才短时均充\",\n      \"options\": [\n        \"A.能，两者完全等价\",\n        \"B.能，均充可以长期替代浮充\",\n        \"C.不能，日常靠浮充维持，异常时才短时均充\",\n        \"D.不能，日常靠均充维持，异常时才浮充\"\n      ],\n      \"explanation\": \"浮充和均充不能互相替代，日常靠浮充维持，异常时才短时均充。\"\n    },\n    {\n      \"card_index\": 3,\n      \"question_type\": \"choice\",\n      \"difficulty\": \"easy\",\n      \"question\": \"均充的定义是什么？\",\n      \"answer\": \"B.短时提高电压的补充充电方式，用于消除硫化、恢复容量\",\n      \"options\": [\n        \"A.长期恒压运行方式，用于补偿自放电\",\n        \"B.短时提高电压的补充充电方式，用于消除硫化、恢复容量\",\n        \"C.静置24小时后测量开路电压的方式\",\n        \"D.通过补加水恢复电解液的方式\"\n      ],\n      \"explanation\": \"均充是短时提高电压的补充充电方式，用于消除硫化、恢复容量。\"\n    },\n    {\n      \"card_index\": 4,\n      \"question_type\": \"choice\",\n      \"difficulty\": \"easy\",\n      \"question\": \"均充的主要运行特点是什么？\",\n      \"answer\": \"C.短时提高电压，消除硫化并恢复容量\",\n      \"options\": [\n        \"A.长期恒压运行，补偿自放电\",\n        \"B.长期保持端电压恒定\",\n        \"C.短时提高电压，消除硫化并恢复容量\",\n        \"D.通过补加水降低电解液浓度\"\n      ],\n      \"explanation\": \"均充属于短时提高电压的补充充电，主要作用是消除硫化并恢复容量。\"\n    },\n    {\n      \"card_index\": 5,\n      \"question_type\": \"choice\",\n      \"difficulty\": \"easy\",\n      \"question\": \"浮充的主要运行特点是什么？\",\n      \"answer\": \"B.长期恒压运行，补偿自放电并保持端电压恒定\",\n      \"options\": [\n        \"A.短时提高电压，消除硫化\",\n        \"B.长期恒压运行，补偿自放电并保持端电压恒定\",\n        \"C.短时补充充电，恢复容量\",\n        \"D.长期恒流充电，降低内阻\"\n      ],\n      \"explanation\": \"浮充属于长期恒压运行方式，主要作用是补偿蓄电池自放电并保持端电压恒定。\"\n    },\n    {\n      \"card_index\": 6,\n      \"question_type\": \"choice\",\n      \"difficulty\": \"easy\",\n      \"question\": \"下列关于浮充的描述，正确的是哪一项？\",\n      \"answer\": \"A.浮充是长期恒压运行方式，用于补偿自放电并保持端电压恒定\",\n      \"options\": [\n        \"A.浮充是长期恒压运行方式，用于补偿自放电并保持端电压恒定\",\n        \"B.浮充是短时提高电压的补充充电方式\",\n        \"C.浮充是长期恒流放电方式\",\n        \"D.浮充只用于新电池激活\"\n      ],\n      \"explanation\": \"浮充是蓄电池的一种长期恒压运行方式，用于补偿自放电，并使端电压保持恒定。\"\n    }\n  ]\n}",
+  "extra": {
+    "baseline_version_filter": "1",
+    "note": "从真库 quiz_items 行还原成模型的原始响应形状（card_index 按卡片顺序重排）",
+    "question_count": 6
+  },
+  "finish_reason": "",
+  "latency_ms": null,
+  "messages_digest": "",
+  "model": "(见 llm_calls；题目行本身就是真模型产物)",
+  "provenance": "db:quiz_items",
+  "provider": "deepseek",
+  "recorded_at": "2026-11-08 11:07:13",
+  "scene": "question_session",
+  "usage": {}
+}

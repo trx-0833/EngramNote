@@ -239,7 +239,12 @@ async def get_graph_data(user_id: str, db: AsyncSession) -> GraphData:
             Note.trashed_at.is_not(None).label("note_trashed"),
         )
         .join(Note, KnowledgeCard.note_id == Note.id, isouter=True)
-        .where(KnowledgeCard.user_id == user_id)
+        # C4（2026-11-20）：影子卡不进图谱——
+        # 重跑理解期间新卡带 is_shadow=True，生成期间不应出现在图谱节点里
+        .where(
+            KnowledgeCard.user_id == user_id,
+            KnowledgeCard.is_shadow.is_(False),
+        )
     )
     cards = list(cards_result.all())
 
@@ -490,7 +495,10 @@ async def auto_suggest_relations(user_id: str, db: AsyncSession) -> int:
         ).scalar_one()
         if total >= 2 and len(cards) == 0:
             raise GraphSuggestionError(
-                "卡片向量尚未生成，无法自动建议关系。请先运行 `python backend/scripts/embed_cards.py` 补向量后重试"
+                # 2026-11 审计 02 §4.1（想法 #6 残留）：旧文案是开发者指令
+                # （「请先运行 python …」）。Beat 每 30 分钟自动补向量
+                # （celery_app 的 backfill），用户只需稍后再试。
+                "卡片向量尚未生成，暂时无法自动建议关系。系统会在后台自动补齐向量（约每 30 分钟一批），稍后再试即可。"
             )
         return 0
 
@@ -1149,186 +1157,6 @@ def _unpack_vector(blob: Any, dim: Optional[int]) -> Optional[np.ndarray]:
     if norm <= 0:
         return None
     return arr / norm
-
-
-async def suggest_semantic_relations(user_id: str, db: AsyncSession) -> Dict[str, Any]:
-    """
-    基于 LLM 批量推断知识卡片间的语义关系（prerequisite/subsequent/contrast）
-
-    流程：
-    1. 获取用户最多 100 张知识卡片
-    2. 查询用户已有的所有 CardRelation（任意状态），构建已存在卡片对集合
-    3. 分批（每批 20 张）调用 LLM 推断关系，整批卡片对都已有关系则跳过
-    4. 校验 LLM 返回的每条关系（ID 在批次内、relation_type 合法、卡片对未存在），
-       创建 suggested 状态的 CardRelation
-
-    Args:
-        user_id: 用户 ID
-        db: 数据库会话
-
-    Returns:
-        Dict: 操作结果，包含 success/new_count/skipped_count/message
-    """
-    # 局部导入避免影响模块加载时的依赖图
-    from ..services.llm.structured import CardRelationPoint, validate_items
-    from ..services.llm_service import LLMService
-
-    # 1. 查询用户的知识卡片，限制 100 张（回收站中的卡片不参与推断）
-    cards_result = await db.execute(
-        select(KnowledgeCard)
-        .where(
-            KnowledgeCard.user_id == user_id,
-            Note.not_trashed(KnowledgeCard.note_id),
-        )
-        .limit(100)
-    )
-    cards = list(cards_result.scalars().all())
-
-    if len(cards) < 2:
-        return {"success": True, "new_count": 0, "skipped_count": 0, "message": "卡片数量不足"}
-
-    # 2. 查询用户已有的所有关系（含 confirmed/suggested/rejected），构建已存在卡片对集合
-    #    去重键区分有向/无向——prerequisite/subsequent 保留方向
-    #    （prerequisite(A,B) 与 prerequisite(B,A) 语义不同，可共存），
-    #    contrast/related 为无向（排序去重），见 docs/decisions.md#F-17
-    existing_result = await db.execute(select(CardRelation).where(CardRelation.user_id == user_id))
-    existing_relations = list(existing_result.scalars().all())
-    # 有向键：保持存储方向（含类型）
-    existing_directed: set = set()
-    # 无向键：排序对（含类型）
-    existing_undirected: set = set()
-    for rel in existing_relations:
-        if rel.relation_type in (RelationType.prerequisite, RelationType.subsequent):
-            existing_directed.add((rel.card_id_1, rel.card_id_2, rel.relation_type.value))
-        else:
-            existing_undirected.add(
-                (
-                    tuple(sorted([rel.card_id_1, rel.card_id_2])),
-                    rel.relation_type.value,
-                )
-            )
-
-    def _pair_exists(card_a: str, card_b: str, rel_type: RelationType) -> bool:
-        """按方向语义检查卡片对是否已有同类型关系"""
-        if rel_type in (RelationType.prerequisite, RelationType.subsequent):
-            return (card_a, card_b, rel_type.value) in existing_directed
-        return (tuple(sorted([card_a, card_b])), rel_type.value) in existing_undirected
-
-    # 3. 分批调用 LLM 推断关系
-    llm_service = LLMService()
-    BATCH_SIZE = 20
-    new_count = 0
-    skipped_count = 0
-    new_relations: List[CardRelation] = []
-
-    for start in range(0, len(cards), BATCH_SIZE):
-        batch_cards = cards[start : start + BATCH_SIZE]
-        batch_ids = {c.id for c in batch_cards}
-
-        # 先过滤候选对：若该批内所有卡片对都已有关系，则跳过该批
-        # （批级检查用无向语义：任一无向对已存在即视为已处理）
-        all_pairs_count = len(batch_cards) * (len(batch_cards) - 1) // 2
-        existing_in_batch = 0
-        existing_undirected_pairs: set = set()
-        for rel in existing_relations:
-            if rel.relation_type not in (RelationType.prerequisite, RelationType.subsequent):
-                existing_undirected_pairs.add(tuple(sorted([rel.card_id_1, rel.card_id_2])))
-            else:
-                existing_undirected_pairs.add(tuple(sorted([rel.card_id_1, rel.card_id_2])))
-        for i in range(len(batch_cards)):
-            for j in range(i + 1, len(batch_cards)):
-                pair_key = tuple(sorted([batch_cards[i].id, batch_cards[j].id]))
-                if pair_key in existing_undirected_pairs:
-                    existing_in_batch += 1
-        if all_pairs_count > 0 and existing_in_batch == all_pairs_count:
-            continue
-
-        # 构建卡片摘要
-        cards_summary = [
-            {
-                "id": c.id,
-                "title": c.title,
-                "card_type": c.card_type.value,
-                "content": c.content,
-            }
-            for c in batch_cards
-        ]
-
-        # 调用 LLM 推断关系（单批异常不中断整体流程）
-        try:
-            relations = await llm_service.infer_card_relations(cards_summary)
-        except Exception as e:
-            logger.warning(f"LLM 推断关系异常(批次 {start // BATCH_SIZE + 1}): user={user_id[:8]}, error={e}")
-            continue
-
-        # 校验并创建关系（阶段 4.1 收尾：结构化校验 + **未通过的要报告**）
-        #
-        # 改造前这里对不合法的条目一律 `continue` —— 判定是对的（关系类型
-        # 认不出来、ID 不在本批内，都不该建边），但它**完全静默**：
-        # 模型开始返回垃圾时，用户只会看到"关系变少了"，日志里什么都没有。
-        validation = validate_items(relations, CardRelationPoint, source="infer_relations")
-        if validation.issues:
-            logger.warning("卡片关系校验（批次 %d）: %s", start // BATCH_SIZE + 1, validation.summary())
-
-        for item in validation.valid:
-            rel = item.model_dump()
-            card_id_a = rel["card_id_a"]
-            card_id_b = rel["card_id_b"]
-            relation_type = rel["relation_type"]
-
-            # 校验 ID 都在本批卡片集合中（这是**领域**约束，不属于字段形状）
-            if card_id_a not in batch_ids or card_id_b not in batch_ids:
-                skipped_count += 1
-                continue
-
-            # 转换关系类型枚举
-            try:
-                rel_type = RelationType(relation_type)
-            except ValueError:
-                continue
-
-            # 按方向语义检查是否已存在同类型关系
-            # （prerequisite(A,B) 与 prerequisite(B,A) 可共存），见 docs/decisions.md#F-17
-            if _pair_exists(card_id_a, card_id_b, rel_type):
-                skipped_count += 1
-                continue
-
-            # 有向关系（prerequisite/subsequent）保持 LLM 给的顺序；
-            # 无向关系（contrast）按 ID 字典序排序存储
-            if rel_type == RelationType.contrast:
-                stored_id_1, stored_id_2 = sorted([card_id_a, card_id_b])
-            else:
-                stored_id_1, stored_id_2 = card_id_a, card_id_b
-
-            new_relation = CardRelation(
-                user_id=user_id,
-                card_id_1=stored_id_1,
-                card_id_2=stored_id_2,
-                relation_type=rel_type,
-                status=RelationStatus.suggested,
-                similarity_score=None,
-            )
-            new_relations.append(new_relation)
-            # 创建后同步更新去重集合，防止同批内重复，见 docs/decisions.md#F-17
-            if rel_type in (RelationType.prerequisite, RelationType.subsequent):
-                existing_directed.add((stored_id_1, stored_id_2, rel_type.value))
-            else:
-                existing_undirected.add((tuple(sorted([stored_id_1, stored_id_2])), rel_type.value))
-            new_count += 1
-
-    # 4. 批量添加并提交
-    for rel in new_relations:
-        db.add(rel)
-    if new_count > 0:
-        await db.commit()
-
-    logger.info(f"语义关系推断: user={user_id[:8]}, 新增 {new_count} 条建议, 跳过 {skipped_count} 条已有关系")
-    return {
-        "success": True,
-        "new_count": new_count,
-        "skipped_count": skipped_count,
-        "message": f"新增 {new_count} 条语义关系建议，跳过 {skipped_count} 条已有关系",
-    }
 
 
 # =============================================================================

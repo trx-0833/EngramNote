@@ -424,9 +424,9 @@ class TestCitationSources:
         context, sources = build_context_and_sources(self._items())
 
         for i, src in enumerate(sources, start=1):
-            assert f"[{i}] 来源: {src['note_title']}" in context, f"上下文里缺少与 sources[{i - 1}] 对应的 [{i}] 编号"
+            assert f"[{i}] 来源：{src['note_title']}" in context, f"上下文里缺少与 sources[{i - 1}] 对应的 [{i}] 编号"
             # 该编号下的内容必须是这一条的内容，而不是别人的
-            block = context.split(f"[{i}] 来源:", 1)[1]
+            block = context.split(f"[{i}] 来源：", 1)[1]
             assert src["relevant_text"][:10] in block, f"[{i}] 指向的内容与 sources[{i - 1}] 不一致"
 
     def test_keeps_multiple_chunks_from_same_note(self):
@@ -546,6 +546,270 @@ class TestCitationSources:
         assert sources == []
 
 
+class TestChapterNameInContext:
+    """A3：上下文必须带章节名（2026-11 审计 P0-4 / §6.2 A3）
+
+    ## 为什么这一项值得单独盯
+
+    `heading_path` 在库里 **864/897 非空**、在引用面板里也有值
+    （`sources[i].heading_path`），但拼上下文的 `build_context_and_sources`
+    原先只读 `chapter_title` —— 而**两条生产检索路都不返回它**
+    （向量路 `chunk_search_service` 与 FTS5 路都只给 `heading_path`，
+    只有 Python-BM25 兜底路两者都给）。
+    于是生产路径 **100%** 拿不到章节名，模型看到的是"以连词开头的半截段落"
+    （实测样例：`但是，从1882年7月…`），判断不了这段属于哪一节。
+
+    这类缺口**不报错**：上下文照样有内容，只是模型更早认为"资料不足"，
+    转用自己的知识补 —— 正是审计 P0-1 的诱因之一（放大器，不是授权）。
+
+    ## 首行格式约定（w1-qa 的引用契约依赖它）
+
+        [N] 来源：<笔记标题>（章节：<章节路径>）
+        <正文>
+
+    首行是**元数据不是正文**，因此上下文开头必须有一句声明
+    （`SOURCE_LINE_LEGEND`）：否则"逐字引文"会引到这一行上，
+    而 `quote ⊆ sources[i].relevant_text`（正文前 200 字）必然不成立。
+    """
+
+    @staticmethod
+    def _item(**overrides):
+        base = {
+            "note_id": "n1",
+            "note_title": "笔记甲",
+            "chapter_title": None,
+            "content": "但是，从1882年7月开始，装设多台水轮发电机组。",
+            "chunk_id": "c1",
+            "index": 0,
+            "char_start": 0,
+            "char_end": 20,
+            "heading_path": "第一章 总则 > 1 范围",
+        }
+        base.update(overrides)
+        return base
+
+    def test_chapter_title_wins_when_present(self):
+        """`chapter_title` 有值时优先用它（卡片语料的兼容口径）"""
+        from app.services.rag_service import build_context_and_sources
+
+        context, _ = build_context_and_sources([self._item(chapter_title="第一章", heading_path="另一条路径")])
+        assert "（章节：第一章）" in context
+        assert "另一条路径" not in context
+
+    def test_falls_back_to_heading_path_on_production_shape(self):
+        """**生产形状**：`chapter_title` 为 None，只有 `heading_path`
+
+        这就是平面上线的形状 —— 向量路与 FTS5 路返回的 dict 里
+        `chapter_title` 根本不存在（不是"恰好为空"）。改之前这里拿不到任何章节名。
+        """
+        from app.services.rag_service import build_context_and_sources
+
+        context, sources = build_context_and_sources([self._item()])
+        assert "（章节：第一章 总则 > 1 范围）" in context, f"生产形状拿不到章节名: {context!r}"
+        # 旧的半角写法必须彻底消失，否则"格式"就有两套
+        assert "(章节: " not in context
+        # sources 一侧不变（引用面板一直有值，后端不得回退）
+        assert sources[0]["heading_path"] == "第一章 总则 > 1 范围"
+
+    def test_missing_chapter_title_key_is_tolerated(self):
+        """连 `chapter_title` 这个**键**都没有时也不能崩（`dict.get` 契约）"""
+        from app.services.rag_service import build_context_and_sources
+
+        item = self._item()
+        item.pop("chapter_title")
+        context, _ = build_context_and_sources([item])
+        assert "（章节：第一章 总则 > 1 范围）" in context
+
+    def test_no_chapter_info_when_both_missing(self):
+        """两者都没有时不产出 `（章节：…）`，**也不许**编一个"未知章节"
+
+        编一个会让每条无章节的段落共享同一个词，凭空制造假命中。
+        """
+        from app.services.rag_service import build_context_and_sources
+
+        context, _ = build_context_and_sources([self._item(note_title="笔记乙", heading_path=None)])
+        assert "[1] 来源：笔记乙\n" in context
+        # 只看**首行**：声明里本身就带「章节：」字样，所以不能全局断言
+        assert "来源：笔记乙（章节：" not in context
+        assert "None" not in context
+
+    def test_header_line_is_metadata_not_content(self):
+        """首行格式断言 + "这一行不是正文"的声明必须写在上下文里
+
+        ## 为什么这条断言值钱
+
+        w1-qa 的引用契约要求每条逐字引文都落在 `sources[i].relevant_text`
+        （正文前 200 字）里。若模型把首行（标题/章节）当正文引出来，校验必然失败，
+        而现象看起来像"模型在编造" —— 一个格式问题被误判成模型问题。
+        因此：① 首行必须可被单独识别；② 上下文里必须有一句显式声明。
+        """
+        from app.services.rag_service import SOURCE_LINE_LEGEND, build_context_and_sources
+
+        context, sources = build_context_and_sources([self._item()])
+
+        assert "[1] 来源：笔记甲（章节：第一章 总则 > 1 范围）\n" in context
+        # 声明本身进了上下文，并且明说"不是正文"
+        assert SOURCE_LINE_LEGEND in context
+        assert "不是正文" in context
+        # 声明在段落之前（模型先读约定，再读段落）
+        assert context.index(SOURCE_LINE_LEGEND) < context.index("[1] 来源：")
+        # 首行是**元数据**：它不属于 relevant_text，所以引它必然过不了校验
+        assert "第一章 总则 > 1 范围" not in sources[0]["relevant_text"]
+        # 反过来，正文必须逐字出现在上下文里（校验的另一半前提）
+        assert sources[0]["relevant_text"] in context
+
+    def test_legend_not_emitted_for_empty_input(self):
+        """空检索结果不得因声明而变成"非空上下文"
+
+        `retrieve_context` 用 `context.strip()` 判"有没有资料"。若空结果也带上
+        声明，就会把"没找到"变成"找到了"。
+        """
+        from app.services.rag_service import build_context_and_sources
+
+        context, sources = build_context_and_sources([])
+        assert context == ""
+        assert sources == []
+
+
+@pytest.mark.asyncio
+class TestChapterNameReachesAllPaths:
+    """三条检索路都必须把章节名带出来（向量 / FTS5 / Python-BM25 兜底）
+
+    只改 `build_context_and_sources` 是不够的：那段代码读 `heading_path`，
+    而字段是**各条检索路自己决定带不带**的。少一条路，那条路的问答就仍然
+    拿不到章节名，且只在那条路被用到时才出问题（FTS5 缺失时才走 BM25 兜底），
+    极难发现。因此三条路各一条用例，都落到同一句断言：
+    `build_context_and_sources` 的输出里有 `（章节：…）`。
+    """
+
+    async def test_vector_path(self, test_db):
+        uid, note_id = await _make_user_and_note(test_db)
+        await _add_chunks(test_db, uid, note_id, has_embedding=True, dim=4)
+
+        service = RAGService()
+        service._session_factory = test_db
+        hits = await service._search_chunk_vectors([1.0, 0.0, 0.0, 0.0], uid, top_k=5)
+
+        assert hits, "向量路没有命中，用例前提不成立"
+        assert all(h.get("heading_path") for h in hits), f"向量路丢了 heading_path: {hits}"
+
+        from app.services.rag_service import build_context_and_sources
+
+        context, _ = build_context_and_sources(hits)
+        assert "（章节：第一章 > 1.0）" in context, f"向量路的章节名没进上下文: {context!r}"
+
+    async def test_fts_path(self, test_db):
+        uid, _ = await _make_note_with_headings(test_db)
+
+        from app.services.fts_search_service import search_chunks_fts
+        from app.services.rag_service import build_context_and_sources
+
+        async with test_db() as db:
+            hits = await search_chunks_fts(db, "水轮发电机组", uid, top_k=5)
+
+        assert hits, "FTS5 路没有命中，用例前提不成立"
+        assert hits[0].get("heading_path"), f"FTS5 路丢了 heading_path: {hits[0]}"
+        context, _ = build_context_and_sources(hits)
+        # 章节路径是多级拼接（`_heading_path_at`），末段必须出现
+        assert "（章节：" in context and "设备概述" in context, f"FTS5 路的章节名没进上下文: {context!r}"
+
+    async def test_python_bm25_fallback_path(self, test_db):
+        """FTS5 缺失时走的那条兜底路
+
+        它历史上是唯一**两个字段都给**的路（`chunk_service.get_user_chunks`
+        里 `chapter_title = heading_path`），所以它不是新问题；
+        但"三条路都能取到"这条结论必须由测试值守，不能靠读代码相信。
+        """
+        uid, note_id = await _make_user_and_note(test_db)
+        await _add_chunks(test_db, uid, note_id)
+
+        service = RAGService()
+        service._session_factory = test_db
+        chunks = await service._get_user_chunks(uid)
+        hits = RAGService.build_bm25_index(chunks).search("水电站", top_k=5)
+
+        assert hits, "BM25 路没有命中，用例前提不成立"
+        assert hits[0].get("chapter_title"), f"BM25 兜底路丢了 chapter_title: {hits[0]}"
+
+        from app.services.rag_service import build_context_and_sources
+
+        context, _ = build_context_and_sources(hits)
+        assert "（章节：第一章 > 1.0）" in context, f"BM25 兜底路的章节名没进上下文: {context!r}"
+
+
+class TestChunkEmbeddingTextSwitch:
+    """`chunk_embedding_include_heading`：heading 进向量/倒排的通路（默认关）
+
+    ## 这一组测的是"开关本身"，不是"检索质量"
+
+    审计 §6.2 A3 第 2 步（heading 拼进嵌入文本与 `grams`）**不能随手打开**：
+    打开后库里 897 条向量与全部 `grams` 都要重算，属**数据动作**，由 lead 单独决定。
+    这里只锁两件事：
+
+    1. 默认（开关关）时口径与历史**逐字节一致** —— 否则这次改动会静默把
+       全库向量/倒排换成另一套口径，而评测评不出差别（对照实验的基线没了）；
+    2. 开关打开后章节路径真的进了文本 —— 通路没接错，将来能直接用。
+
+    ⚠️ 这三条不涉及任何写库/重索引动作。
+    """
+
+    def test_default_is_content_only(self):
+        from app.services.chunk_service import build_chunk_embedding_text
+
+        assert build_chunk_embedding_text("第一章 > 1 范围", "正文") == "正文"
+
+    def test_switch_on_prefixes_heading(self, monkeypatch):
+        from app.services import chunk_service
+
+        monkeypatch.setattr(chunk_service, "chunk_embedding_includes_heading", lambda: True)
+        assert chunk_service.build_chunk_embedding_text("第一章 > 1 范围", "正文") == "第一章 > 1 范围\n正文"
+
+    def test_switch_on_without_heading_keeps_content(self, monkeypatch):
+        """无章节路径时**不**造占位词（否则所有无章节段落共享假命中）"""
+        from app.services import chunk_service
+
+        monkeypatch.setattr(chunk_service, "chunk_embedding_includes_heading", lambda: True)
+        assert chunk_service.build_chunk_embedding_text(None, "正文") == "正文"
+        assert chunk_service.build_chunk_embedding_text("   ", "正文") == "正文"
+
+    def test_settings_switch_defaults_to_off(self):
+        """配置项尚未登记时也必须按"关"处理（`getattr` 缺省值契约）
+
+        `app/config.py` 归 w2-registry 所有：本项**不新增字段**，只保证
+        "字段不存在 ⇒ 行为不变"。字段一旦补上并置 True，上面的通路自动生效。
+        """
+        from app.config import get_settings
+
+        assert getattr(get_settings(), "chunk_embedding_include_heading", False) is False
+
+
+@pytest.mark.asyncio
+class TestGramsUnchangedByDefault:
+    """默认开关下"逐字节不变"的**落库级**证据
+
+    不是看代码里有没有 `if`：把 chunk 真写进库、再把 `grams` 读回来比对
+    （FTS5 的倒排就建在这一列上）。这一条守住的是"打开开关之前，
+    全库倒排与这次改动之前完全一致" —— 评审只需要认这一条。
+    """
+
+    async def test_index_note_grams_are_still_content_only_by_default(self, test_db):
+        from sqlalchemy import select
+
+        from app.services.chunk_service import index_note_chunks
+        from app.services.fts_search_service import to_bigrams
+
+        uid, note_id = await _make_user_and_note(test_db)
+        text = "# 标题\n\n## 设备概述\n\n但是，从1882年7月开始，装设多台水轮发电机组。"
+        async with test_db() as db:
+            await index_note_chunks(db, note_id=note_id, user_id=uid, text=text, source_path="x.md", chunk_size=200)
+            await db.commit()
+            rows = (await db.execute(select(Chunk.content, Chunk.grams).where(Chunk.note_id == note_id))).all()
+
+        assert rows, "没有写入任何 chunk，用例前提不成立"
+        for content, grams in rows:
+            assert grams == to_bigrams(content), f"默认开关下 grams 不再是 content 的 bigram: {content!r}"
+
+
 class TestBM25Tokenizer:
     """`_tokenize`：中文 2-gram + 英文小写切分"""
 
@@ -593,7 +857,7 @@ class TestBM25ScoringUnchanged:
             "card_id": "c1",
             "note_id": "n1",
             "title": "水电站",
-            "content": "拉哇水电站装设多台水轮发电机组",
+            "content": "示例水电站装设多台水轮发电机组",
             "chapter_title": "第一章",
         },
         {
@@ -869,7 +1133,7 @@ def _make_fixture_db(path: str, *, pairs: int = 6) -> None:
         for i in range(pairs):
             cid, nid = f"card-{i}", f"note-{i}"
             body = (
-                f"拉哇水电站第 {i} 台水轮发电机组额定容量为 {100 + i}MW，转子重量约 {i}00 吨，由厂家 {i} 号车间制造。"
+                f"示例水电站第 {i} 台水轮发电机组额定容量为 {100 + i}MW，转子重量约 {i}00 吨，由厂家 {i} 号车间制造。"
             )
             con.execute("INSERT INTO notes (id, trashed_at) VALUES (?, NULL)", (nid,))
             con.execute(
@@ -930,7 +1194,7 @@ class TestRetrievalEvalHarness:
         （200 字真值 vs 2000 字 chunk → Jaccard ≈ 0.10）。
         包含度必须对这种情况给高分。
         """
-        truth = "拉哇水电站装设多台水轮发电机组，总装机容量为 2000MW。"
+        truth = "示例水电站装设多台水轮发电机组，总装机容量为 2000MW。"
         big = ("无关的前置内容。" * 200) + truth + ("无关的后置内容。" * 200)
         small = truth
 
@@ -948,11 +1212,11 @@ class TestRetrievalEvalHarness:
     def test_partial_overlap_below_threshold(self):
         """只覆盖真值一小部分时不得判为命中（否则指标失去区分度）
 
-        `"拉哇水电站"` 是被检索内容，`MIN_SHORT_SIDE` 之前它会因"互相包含"
+        `"示例水电站"` 是被检索内容，`MIN_SHORT_SIDE` 之前它会因"互相包含"
         回退分支命中任何含这个词的长真值 —— 只取回一个实体名不算找到答案。
         """
-        truth = "拉哇水电站装设多台水轮发电机组，总装机容量为 2000MW，年发电量约 80 亿千瓦时。"
-        tiny = "拉哇水电站"
+        truth = "示例水电站装设多台水轮发电机组，总装机容量为 2000MW，年发电量约 80 亿千瓦时。"
+        tiny = "示例水电站"
         assert self._containment(truth, tiny) < 0.5
         assert not self._overlaps(truth, tiny), "过短的检索内容不应命中长真值"
         # 但逐字相等仍应命中（真值本身很短时）
@@ -1065,7 +1329,7 @@ async def _add_chunks(
     user_id: str,
     note_id: str,
     *,
-    content: str = "拉哇水电站装设多台水轮发电机组。",
+    content: str = "示例水电站装设多台水轮发电机组。",
     has_embedding: bool = False,
     dim: int = 4,
 ) -> None:
@@ -1102,3 +1366,55 @@ async def _add_chunks(
                 )
             )
         await db.commit()
+
+
+async def _make_note_with_headings(session_factory, chunk_size: int = 200) -> tuple[str, str]:
+    """建一篇**带多级标题**的笔记并落 chunk（走真实写入路径，含 FTS 倒排）
+
+    为什么不直接 `insert(Chunk)`：FTS5 是 `chunks` 的外部内容表索引，
+    只有 `index_note_chunks` 会调 `reindex_note` 建倒排。直接写行的话
+    `search_chunks_fts` 返回 0 条 —— 于是"FTS 路能不能取到 heading_path"
+    那条断言会**空过**（断言写在 `assert hits` 之后还好，但很容易写成
+    `for hit in hits` 这种静默通过的形态）。
+    """
+    import uuid
+
+    from sqlalchemy import insert
+
+    from app.services.chunk_service import index_note_chunks
+
+    uid = str(uuid.uuid4())
+    nid = str(uuid.uuid4())
+    async with session_factory() as db:
+        await db.execute(
+            insert(User).values(
+                id=uid,
+                email=f"{uid[:8]}@example.com",
+                username=f"u{uid[:8]}",
+                hashed_password="x",
+                is_active=True,
+            )
+        )
+        await db.execute(
+            insert(Note).values(
+                id=nid,
+                user_id=uid,
+                title=f"笔记 {nid[:6]}",
+                source_type=SourceType.pdf.value,
+                status=NoteStatus.cleaned.value,
+            )
+        )
+        await db.commit()
+
+    text = "# 示例水电站运行规程\n\n## 设备概述\n\n但是，从1882年7月开始，示例水电站装设多台水轮发电机组。\n"
+    async with session_factory() as db:
+        await index_note_chunks(
+            db,
+            note_id=nid,
+            user_id=uid,
+            text=text,
+            source_path="clean.md",
+            chunk_size=chunk_size,
+        )
+        await db.commit()
+    return uid, nid

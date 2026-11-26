@@ -42,7 +42,7 @@ LLM 调用记账模型（overhaul-plan 阶段 4.2）
 
 from typing import Optional
 
-from sqlalchemy import Boolean, Float, Index, Integer, String, Text
+from sqlalchemy import Boolean, Float, Index, Integer, String, Text, text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from .base import BaseModel
@@ -68,6 +68,7 @@ class LLMCall(BaseModel):
         success: 是否成功；失败也要记账（见类文档下方的说明）
         error: 失败原因（截断到 500 字符）
     """
+
     __tablename__ = "llm_calls"
 
     # 均为 String 且**无外键**，理由见模块说明
@@ -83,6 +84,15 @@ class LLMCall(BaseModel):
     completion_tokens: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
     total_tokens: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
     cached_tokens: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+
+    #: 这次调用用的**提示词版本**（2026-11 AI 审计 A4）
+    #:
+    #: 为什么必须记在调用行上，而不是只靠内容表的 `prompt_version`：
+    #: 内容表那列回答"这批卡是哪版产的"，回答不了"**这一版花了多少钱**"——
+    #: 后者要按调用聚。而 `llm_cache` 的 key 不含版本号，所以"只改版本不改文本"
+    #: 会共享缓存；没有这一列，做 A/B 对照时会静默失真。
+    #: NULL = 未知（本列引入之前的调用），不回填。
+    prompt_version: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
 
     cost: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
     currency: Mapped[Optional[str]] = mapped_column(String(8), nullable=True)
@@ -102,7 +112,19 @@ class LLMCall(BaseModel):
     #: 这是刻意的：配额（4.3）按 `total_tokens` 求和，命中行若记原始用量，
     #: 会把没花的钱算进配额，于是"开了缓存反而更快被限流"。
     #: 省下来的量记在 `saved_tokens` 里，两者分工明确。
-    cached: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    #:
+    #: ## ⚠️ `server_default` 是 2026-11 顺手补的（审计乙 P1-6 的同类缺陷）
+    #:
+    #: 这一列比本批那 6 个新列早一批，但毛病完全一样：老库由 `_migrate_sqlite`
+    #: 的 `ALTER TABLE llm_calls ADD COLUMN cached BOOLEAN NOT NULL DEFAULT 0`
+    #: 加出来（**库里有默认值**），而全新库由 `create_all` 建表，原来只有 Python
+    #: 侧的 `default=False` ⇒ 列上没有默认。于是"不写 cached 的裸 INSERT"在
+    #: 开发库炸 `IntegrityError`、在生产库成功填 0。两路已按迁移语句补成一致。
+    #:
+    #: 反过来说，同一张表的 `success` **不加** `server_default`：迁移从未 ALTER
+    #: 过它（老库与全新库都是建表时就没有列默认）—— 给 ORM 单方面加默认值，
+    #: 等于把不等价换个方向造出来。
+    cached: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=text("0"))
     #: 命中缓存省下的 token 数（阶段 4.7）；未命中时为 NULL
     #:
     #: 没有它，"开缓存省了多少钱"在任何报表上都看不见 ——
@@ -119,10 +141,7 @@ class LLMCall(BaseModel):
     )
 
     def __repr__(self) -> str:  # pragma: no cover - 调试用
-        return (
-            f"<LLMCall {self.scene} {self.model} "
-            f"tokens={self.total_tokens} cost={self.cost} ok={self.success}>"
-        )
+        return f"<LLMCall {self.scene} {self.model} tokens={self.total_tokens} cost={self.cost} ok={self.success}>"
 
 
 __all__ = ["LLMCall"]

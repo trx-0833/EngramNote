@@ -533,7 +533,7 @@
 
 ```powershell
 # 项目声明的环境（见 start.bat:20 CONDA_ENV=mineru_env）
-cd D:\engramnote
+cd <REPO>
 $env:PYTHONIOENCODING='utf-8'
 python _agenttmp\quota\usage_probe.py      # llm_calls 表结构与时间范围
 python _agenttmp\quota\usage_probe2.py     # 按 task/scene/日 聚合 + 内容计数
@@ -548,8 +548,8 @@ python _agenttmp\quota\corpus_probe.py     # 笔记/chunk/卡片/题目/关系�
 
 ```powershell
 # 后端 + worker + 前端（取自 docs/ux-walkthrough-report-20261021.md 附录 A）
-cd D:\engramnote\backend
-$env:ENGRAMNOTE_E2E_TMP='D:\engramnote\backend\data\_uxwalk'; $env:ENGRAMNOTE_E2E_KEEP='1'
+cd <REPO>\backend
+$env:ENGRAMNOTE_E2E_TMP='<REPO>\backend\data\_uxwalk'; $env:ENGRAMNOTE_E2E_KEEP='1'
 $env:ENGRAMNOTE_E2E_API_PORT='8011'; $env:ENGRAMNOTE_E2E_CONTROL_PORT='8012'
 $env:E2E_FULL_PORT='5183'; $env:LLM_PROVIDER='glm'
 & "$env:USERPROFILE\anaconda3\envs\mineru_env\python.exe" scripts\_e2e_full_runner.py
@@ -564,14 +564,14 @@ $env:E2E_FULL_PORT='5183'; $env:LLM_PROVIDER='glm'
 
 ```powershell
 # 后端
-cd D:\engramnote\backend
+cd <REPO>\backend
 python -m ruff check app; python -m ruff check tests; python -m ruff check scripts
 python -m pytest
 python scripts/gen_env_example.py --check
 python scripts/dump_openapi.py --check
 
 # 前端
-cd D:\engramnote\frontend
+cd <REPO>\frontend
 npm.cmd run lint; npm.cmd run test; npm.cmd run build
 npm.cmd run gen:api:drift
 ```
@@ -579,7 +579,7 @@ npm.cmd run gen:api:drift
 ### 6.4 全链路 E2E（**会消耗真实额度**）
 
 ```powershell
-cd D:\engramnote\frontend
+cd <REPO>\frontend
 $env:ENGRAMNOTE_E2E_FULL = '1'; npm.cmd run e2e:full
 ```
 

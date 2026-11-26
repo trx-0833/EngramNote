@@ -22,9 +22,7 @@ from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
 from sqlalchemy import select, func
-from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine, async_sessionmaker
-
-from ..config import get_settings
+from sqlalchemy.ext.asyncio import AsyncSession
 from ..core.app_error import (
     GOAL_ACTIVE_LIMIT_REACHED,
     GOAL_NONE_ACTIVE,
@@ -39,6 +37,7 @@ from ..models.knowledge_card import KnowledgeCard
 from ..models.note import Note, NoteStatus
 from ..models.quiz_item import QuizItem
 from ..models.review_log import ReviewLog
+from ..utils.insert_order import newest_first
 
 logger = logging.getLogger(__name__)
 
@@ -81,9 +80,7 @@ async def _validate_goal_scopes(
             )
         )
         if (count_result.scalar() or 0) != len(note_ids):
-            raise AppError(
-                GOAL_SCOPE_NOTE_INVALID, "目标范围包含不存在或无权访问的笔记", 400
-            )
+            raise AppError(GOAL_SCOPE_NOTE_INVALID, "目标范围包含不存在或无权访问的笔记", 400)
 
     if folder_ids:
         count_result = await db.execute(
@@ -93,9 +90,7 @@ async def _validate_goal_scopes(
             )
         )
         if (count_result.scalar() or 0) != len(folder_ids):
-            raise AppError(
-                GOAL_SCOPE_FOLDER_INVALID, "目标范围包含不存在或无权访问的文件夹", 400
-            )
+            raise AppError(GOAL_SCOPE_FOLDER_INVALID, "目标范围包含不存在或无权访问的文件夹", 400)
 
 
 class GoalService:
@@ -138,7 +133,9 @@ class GoalService:
         """
         # 统计当前活跃目标数
         count_result = await db.execute(
-            select(func.count()).select_from(LearningGoal).where(
+            select(func.count())
+            .select_from(LearningGoal)
+            .where(
                 LearningGoal.user_id == user_id,
                 LearningGoal.status == GoalStatus.ACTIVE.value,
             )
@@ -186,7 +183,9 @@ class GoalService:
 
         logger.info(
             "学习目标创建成功: user_id=%s, goal_id=%s, name=%s",
-            user_id, goal.id, goal.name,
+            user_id,
+            goal.id,
+            goal.name,
         )
         return goal
 
@@ -216,7 +215,9 @@ class GoalService:
         else:
             # 默认排除已删除
             stmt = stmt.where(LearningGoal.status != GoalStatus.DELETED.value)
-        stmt = stmt.order_by(LearningGoal.created_at.desc())
+        # 展示序：`created_at` 并列时（同一刻度内连建两个目标）按插入序 tiebreak，
+        # 否则列表顺序在两次请求间可能变化（见 `utils.insert_order`）
+        stmt = stmt.order_by(*newest_first(LearningGoal.created_at))
 
         result = await db.execute(stmt)
         return list(result.scalars().all())
@@ -287,6 +288,7 @@ class GoalService:
         now = datetime.now(timezone.utc)
         # 日界按 Asia/Shanghai（北京时间零点），而非 UTC 零点（见 docs/decisions.md#F-32）
         from ..utils.timeutil import today_start_utc
+
         today_start = today_start_utc(now)
 
         scope_notes = list(goal.scope_notes or [])
@@ -318,12 +320,18 @@ class GoalService:
             avg_mastery = float(avg_value) if avg_value is not None else 0.0
 
         # 范围内总题目数（叠加 user_id 过滤；回收站笔记的题目不计入，见 docs/decisions.md#F-09）
+        # B1 影子机制（2026-11 AI 审计 A-06）：影子题不算"范围内的题" ——
+        # 它与下面"到期复习"、以及复习页的 `/due` 必须同口径，否则同一张目标卡上
+        # "总题目数"含影子、"待复习"不含，重跑期间进度百分比会自己跳。
         total_count = 0
         if scope_notes:
             total_result = await db.execute(
-                select(func.count()).select_from(QuizItem).where(
+                select(func.count())
+                .select_from(QuizItem)
+                .where(
                     QuizItem.note_id.in_(scope_notes),
                     QuizItem.user_id == user_id,
+                    QuizItem.is_shadow.is_(False),
                     Note.not_trashed(QuizItem.note_id),
                 )
             )
@@ -333,7 +341,9 @@ class GoalService:
         reviewed_count = 0
         if scope_notes:
             reviewed_result = await db.execute(
-                select(func.count()).select_from(ReviewLog).where(
+                select(func.count())
+                .select_from(ReviewLog)
+                .where(
                     ReviewLog.note_id.in_(scope_notes),
                     ReviewLog.user_id == user_id,
                     ReviewLog.review_at >= today_start,
@@ -401,35 +411,44 @@ class GoalService:
         now = datetime.now(timezone.utc)
         # 日界按 Asia/Shanghai（北京时间零点），而非 UTC 零点（见 docs/decisions.md#F-32）
         from ..utils.timeutil import today_start_utc
+
         today_start = today_start_utc(now)
 
         # 1. 检查今日是否已有计划
         existing_result = await db.execute(
-            select(DailyPlan).where(
+            select(DailyPlan)
+            .where(
                 DailyPlan.user_id == user_id,
                 DailyPlan.plan_date >= today_start,
-            ).order_by(DailyPlan.plan_date.desc()).limit(1)
+            )
+            .order_by(DailyPlan.plan_date.desc())
+            .limit(1)
         )
         existing_plan = existing_result.scalars().first()
         if existing_plan is not None:
             return existing_plan
 
         # 2. 获取活跃目标，收集 scope_notes
+        #
+        # ⚠️ 顺序**有语义**：下面 `plan.goal_id = active_goals[0].id` 取的是
+        # "第一个"活跃目标。同一刻度内连建的两个目标 `created_at` 可以逐字节相同，
+        # 不 tiebreak 时"计划挂到哪个目标下"就变得不确定（外键决定了哪个目标
+        # 的详情页能看到这份计划）。按插入序 = 按真正创建先后。
         goals_result = await db.execute(
-            select(LearningGoal).where(
+            select(LearningGoal)
+            .where(
                 LearningGoal.user_id == user_id,
                 LearningGoal.status == GoalStatus.ACTIVE.value,
-            ).order_by(LearningGoal.created_at.desc())
+            )
+            .order_by(*newest_first(LearningGoal.created_at))
         )
         active_goals = list(goals_result.scalars().all())
         if not active_goals:
-            raise AppError(
-                GOAL_NONE_ACTIVE, "No active goals, please create a goal first", 400
-            )
+            raise AppError(GOAL_NONE_ACTIVE, "No active goals, please create a goal first", 400)
 
         scope_notes: List[str] = []
         for goal in active_goals:
-            for note_id in (goal.scope_notes or []):
+            for note_id in goal.scope_notes or []:
                 if note_id not in scope_notes:
                     scope_notes.append(note_id)
 
@@ -443,12 +462,14 @@ class GoalService:
             # a. 薄弱点：mastery_level < 60 的卡片 → 关联 quiz_items（top 10）
             #    （叠加 user_id 过滤；回收站笔记不进计划，见 docs/decisions.md#F-09）
             weak_cards_result = await db.execute(
-                select(KnowledgeCard.id, KnowledgeCard.title).where(
+                select(KnowledgeCard.id, KnowledgeCard.title)
+                .where(
                     KnowledgeCard.note_id.in_(scope_notes),
                     KnowledgeCard.user_id == user_id,
                     KnowledgeCard.mastery_level < WEAK_POINT_MASTERY_THRESHOLD,
                     Note.not_trashed(KnowledgeCard.note_id),
-                ).limit(WEAK_POINT_TASK_LIMIT)
+                )
+                .limit(WEAK_POINT_TASK_LIMIT)
             )
             weak_card_rows = weak_cards_result.all()
             weak_card_ids = [row[0] for row in weak_card_rows]
@@ -456,64 +477,88 @@ class GoalService:
 
             if weak_card_ids:
                 weak_quizzes_result = await db.execute(
-                    select(QuizItem).where(
+                    select(QuizItem)
+                    .where(
                         QuizItem.card_id.in_(weak_card_ids),
                         QuizItem.user_id == user_id,
-                    ).limit(WEAK_POINT_TASK_LIMIT)
+                        # B1 影子机制（2026-11 AI 审计 A-06）：薄弱点推荐也不能拿影子题
+                        # 当练习入口 —— 点进去复习页并不返回它（`/due` 已过滤），
+                        # 用户会看到"推荐了却打不开"。
+                        QuizItem.is_shadow.is_(False),
+                    )
+                    .limit(WEAK_POINT_TASK_LIMIT)
                 )
                 for quiz in weak_quizzes_result.scalars().all():
                     title = card_title_map.get(quiz.card_id) or "薄弱点练习"
-                    recommended_tasks["weak_points"].append({
-                        "task_type": "weak_point",
-                        "quiz_id": quiz.id,
-                        "note_id": quiz.note_id,
-                        "card_id": quiz.card_id,
-                        "priority": 3,
-                        "title": f"薄弱点: {title}",
-                    })
+                    recommended_tasks["weak_points"].append(
+                        {
+                            "task_type": "weak_point",
+                            "quiz_id": quiz.id,
+                            "note_id": quiz.note_id,
+                            "card_id": quiz.card_id,
+                            "priority": 3,
+                            "title": f"薄弱点: {title}",
+                        }
+                    )
 
             # b. 到期复习：next_review_at <= now 或为 None（top 20）
             #    （叠加 user_id 过滤；回收站笔记不进计划，见 docs/decisions.md#F-09）
             due_quizzes_result = await db.execute(
-                select(QuizItem).where(
+                select(QuizItem)
+                .where(
                     QuizItem.note_id.in_(scope_notes),
                     QuizItem.user_id == user_id,
+                    # B1 影子机制（2026-11 AI 审计 A-06）：影子题不进"今日计划"。
+                    # 不加这一条时，计划里会出现一道点进去 `/due` 又不返回的题 ——
+                    # 两处互相矛盾，用户会以为题目丢了。
+                    QuizItem.is_shadow.is_(False),
                     (QuizItem.next_review_at <= now) | (QuizItem.next_review_at.is_(None)),
                     Note.not_trashed(QuizItem.note_id),
-                ).order_by(
+                )
+                .order_by(
                     QuizItem.next_review_at.asc().nullsfirst(),
-                ).limit(REVIEW_TASK_LIMIT)
+                )
+                .limit(REVIEW_TASK_LIMIT)
             )
             for quiz in due_quizzes_result.scalars().all():
                 question_text = (quiz.question or "")[:200]
-                recommended_tasks["review"].append({
-                    "task_type": "review",
-                    "quiz_id": quiz.id,
-                    "note_id": quiz.note_id,
-                    "card_id": quiz.card_id,
-                    "priority": 2,
-                    "title": f"复习: {question_text}" if question_text else "复习题目",
-                })
+                recommended_tasks["review"].append(
+                    {
+                        "task_type": "review",
+                        "quiz_id": quiz.id,
+                        "note_id": quiz.note_id,
+                        "card_id": quiz.card_id,
+                        "priority": 2,
+                        "title": f"复习: {question_text}" if question_text else "复习题目",
+                    }
+                )
 
             # c. 新资料：status in (converted, cleaned)（top 5）
             #    （叠加 user_id 过滤；回收站笔记不进计划，见 docs/decisions.md#F-09）
             new_notes_result = await db.execute(
-                select(Note).where(
+                select(Note)
+                .where(
                     Note.id.in_(scope_notes),
                     Note.user_id == user_id,
                     Note.status.in_([NoteStatus.converted, NoteStatus.cleaned]),
                     Note.trashed_at.is_(None),
-                ).order_by(Note.created_at.desc()).limit(NEW_MATERIAL_TASK_LIMIT)
+                )
+                # "最近 N 篇新资料"：`created_at` 并列时用插入序（rowid）截断，
+                # 否则同一批资料每天推荐的是不是同 5 篇都不确定
+                .order_by(*newest_first(Note.created_at))
+                .limit(NEW_MATERIAL_TASK_LIMIT)
             )
             for note in new_notes_result.scalars().all():
-                recommended_tasks["new_materials"].append({
-                    "task_type": "new_material",
-                    "quiz_id": None,
-                    "note_id": note.id,
-                    "card_id": None,
-                    "priority": 1,
-                    "title": f"学习新资料: {note.title}",
-                })
+                recommended_tasks["new_materials"].append(
+                    {
+                        "task_type": "new_material",
+                        "quiz_id": None,
+                        "note_id": note.id,
+                        "card_id": None,
+                        "priority": 1,
+                        "title": f"学习新资料: {note.title}",
+                    }
+                )
 
         # 计算总数（上限 DAILY_PLAN_LIMIT）
         total_count = (
@@ -540,9 +585,10 @@ class GoalService:
         await db.refresh(plan)
 
         logger.info(
-            "每日计划生成: user_id=%s, plan_id=%s, total=%d "
-            "(weak=%d, review=%d, new=%d)",
-            user_id, plan.id, total_count,
+            "每日计划生成: user_id=%s, plan_id=%s, total=%d (weak=%d, review=%d, new=%d)",
+            user_id,
+            plan.id,
+            total_count,
             len(recommended_tasks["weak_points"]),
             len(recommended_tasks["review"]),
             len(recommended_tasks["new_materials"]),
@@ -570,14 +616,21 @@ class GoalService:
         """
         定时刷新所有活跃目标的进度缓存
 
-        由 Celery Beat 调用，自建异步会话独立于请求生命周期。
+        由 Celery Beat 调用，跑在 worker 的任务循环里。
         - 更新 progress_cache 与 last_progress_refresh
-        - 若 progress >= target_mastery：status 置为 COMPLETED
+        - 若平均掌握度 avg_mastery 达到 target_mastery：status 置为 COMPLETED
+          （2026-11 审计 01-M7：此前误拿百分比 progress 与掌握度 target 比较，
+          target=80 时实际达标线只有 64）
         - 若 deadline < now：status 置为 EXPIRED
+
+        会话工厂（2026-11 审计 06-M6）：改用 `tasks.common.get_sync_session`
+        —— 此前这里自建 `create_async_engine` 是仓库的第三套会话工厂，且不
+        注册 SQLite PRAGMA（外键关、busy_timeout 退 5s），每日定时写路径更易
+        database is locked；共享工厂与 worker 其余任务同一份 PRAGMA 注册。
         """
-        settings = get_settings()
-        engine = create_async_engine(settings.get_database_url(), echo=False)
-        session_factory = async_sessionmaker(engine, expire_on_commit=False)
+        from ..tasks.common import get_sync_session
+
+        session_factory = get_sync_session()
 
         now = datetime.now(timezone.utc)
         completed_count = 0
@@ -618,8 +671,9 @@ class GoalService:
                     goal.progress_cache = round(progress, 2)
                     goal.last_progress_refresh = now
 
-                    # 状态流转
-                    if progress >= target and target > 0:
+                    # 状态流转（2026-11 审计 01-M7：判定用 avg_mastery 与 target 同量纲比较，
+                    # progress 百分比只用于展示缓存）
+                    if avg_mastery >= target and target > 0:
                         goal.status = GoalStatus.COMPLETED.value
                         completed_count += 1
                     elif goal.deadline is not None:
@@ -636,18 +690,18 @@ class GoalService:
 
             logger.info(
                 "目标进度刷新完成: total=%d, completed=%d, expired=%d",
-                updated_count, completed_count, expired_count,
+                updated_count,
+                completed_count,
+                expired_count,
             )
         except Exception as e:
             logger.error(f"刷新目标进度失败: {e}")
             raise
-        finally:
-            await engine.dispose()
 
     # ------------------------------------------------------------------
     # 6.1 学习目标进度按需刷新（list_goals 端点调用）
     # ------------------------------------------------------------------
-    async def refresh_progress_if_stale(self, user_id: str) -> None:
+    async def refresh_progress_if_stale(self, user_id: str, db: AsyncSession) -> None:
         """
         按需刷新指定用户活跃目标的进度缓存
 
@@ -660,108 +714,106 @@ class GoalService:
         now = datetime.now(timezone.utc)
 
         last_refresh = _user_refresh_debounce.get(user_id)
-        if (
-            last_refresh is not None
-            and (now - last_refresh).total_seconds() < USER_REFRESH_DEBOUNCE_SECONDS
-        ):
+        if last_refresh is not None and (now - last_refresh).total_seconds() < USER_REFRESH_DEBOUNCE_SECONDS:
             return
 
         try:
-            refreshed = await self._refresh_active_goals_if_stale(user_id, now)
+            refreshed = await self._refresh_active_goals_if_stale(user_id, now, db)
             if refreshed:
                 _user_refresh_debounce[user_id] = now
         except Exception as e:
             logger.error(
                 "学习目标进度按需刷新失败，降级返回缓存值: user_id=%s, err=%s",
-                user_id, e,
+                user_id,
+                e,
             )
 
-    async def _refresh_active_goals_if_stale(
-        self, user_id: str, now: datetime
-    ) -> bool:
+    async def _refresh_active_goals_if_stale(self, user_id: str, now: datetime, db: AsyncSession) -> bool:
         """
         检查并按需刷新指定用户活跃目标进度
 
-        自建异步会话独立于请求生命周期，与 refresh_goal_progress 保持一致。
+        会话（2026-11 审计 06-M6）：直接复用请求注入的 `db` —— 此前这里
+        自建 `create_async_engine`，是仓库的第三套会话工厂，且不注册 SQLite
+        PRAGMA（外键关、busy_timeout 退 5s）。
+
+        达成判定（2026-11 审计 01-M7）：用 avg_mastery 与 target 同量纲比较
+        —— 此前拿百分比 progress 与掌握度 target 比，target=80 时实际
+        达标线只有 64。
 
         Returns:
             bool: 本次是否实际执行了刷新
         """
-        settings = get_settings()
-        engine = create_async_engine(settings.get_database_url(), echo=False)
-        session_factory = async_sessionmaker(engine, expire_on_commit=False)
+        session = db
+        result = await session.execute(
+            select(LearningGoal).where(
+                LearningGoal.user_id == user_id,
+                LearningGoal.status == GoalStatus.ACTIVE.value,
+            )
+        )
+        active_goals = list(result.scalars().all())
 
-        try:
-            async with session_factory() as session:
-                result = await session.execute(
-                    select(LearningGoal).where(
-                        LearningGoal.user_id == user_id,
-                        LearningGoal.status == GoalStatus.ACTIVE.value,
+        # 无活跃目标，无需刷新
+        if not active_goals:
+            return False
+
+        # 判定是否过期：任一目标 last_progress_refresh 为 NULL 或距今超过阈值
+        stale = False
+        for goal in active_goals:
+            if goal.last_progress_refresh is None:
+                stale = True
+                break
+            refreshed_at = goal.last_progress_refresh
+            if refreshed_at.tzinfo is None:
+                refreshed_at = refreshed_at.replace(tzinfo=timezone.utc)
+            if (now - refreshed_at).total_seconds() > PROGRESS_STALE_SECONDS:
+                stale = True
+                break
+
+        if not stale:
+            return False
+
+        for goal in active_goals:
+            scope_notes = list(goal.scope_notes or [])
+
+            avg_mastery = 0.0
+            if scope_notes:
+                avg_result = await session.execute(
+                    select(func.avg(KnowledgeCard.mastery_level)).where(
+                        KnowledgeCard.note_id.in_(scope_notes),
+                        KnowledgeCard.user_id == user_id,
+                        Note.not_trashed(KnowledgeCard.note_id),
                     )
                 )
-                active_goals = list(result.scalars().all())
+                avg_value = avg_result.scalar()
+                avg_mastery = float(avg_value) if avg_value is not None else 0.0
 
-                # 无活跃目标，无需刷新
-                if not active_goals:
-                    return False
+            target = float(goal.target_mastery) if goal.target_mastery else 80.0
+            if target > 0:
+                progress = min(100.0, avg_mastery / target * 100.0)
+            else:
+                progress = 0.0
 
-                # 判定是否过期：任一目标 last_progress_refresh 为 NULL 或距今超过阈值
-                stale = False
-                for goal in active_goals:
-                    if goal.last_progress_refresh is None:
-                        stale = True
-                        break
-                    refreshed_at = goal.last_progress_refresh
-                    if refreshed_at.tzinfo is None:
-                        refreshed_at = refreshed_at.replace(tzinfo=timezone.utc)
-                    if (now - refreshed_at).total_seconds() > PROGRESS_STALE_SECONDS:
-                        stale = True
-                        break
+            goal.progress_cache = round(progress, 2)
+            goal.last_progress_refresh = now
 
-                if not stale:
-                    return False
+            # 2026-11 审计 01-M7：判定用 avg_mastery（掌握度），
+            # 展示用 progress（百分比）—— 两者不再混用
+            if avg_mastery >= target and target > 0:
+                goal.status = GoalStatus.COMPLETED.value
+            elif goal.deadline is not None:
+                deadline = goal.deadline
+                if deadline.tzinfo is None:
+                    deadline = deadline.replace(tzinfo=timezone.utc)
+                if deadline < now:
+                    goal.status = GoalStatus.EXPIRED.value
 
-                for goal in active_goals:
-                    scope_notes = list(goal.scope_notes or [])
-
-                    avg_mastery = 0.0
-                    if scope_notes:
-                        avg_result = await session.execute(
-                            select(func.avg(KnowledgeCard.mastery_level)).where(
-                                KnowledgeCard.note_id.in_(scope_notes),
-                                KnowledgeCard.user_id == user_id,
-                                Note.not_trashed(KnowledgeCard.note_id),
-                            )
-                        )
-                        avg_value = avg_result.scalar()
-                        avg_mastery = float(avg_value) if avg_value is not None else 0.0
-
-                    target = float(goal.target_mastery) if goal.target_mastery else 80.0
-                    if target > 0:
-                        progress = min(100.0, avg_mastery / target * 100.0)
-                    else:
-                        progress = 0.0
-
-                    goal.progress_cache = round(progress, 2)
-                    goal.last_progress_refresh = now
-
-                    if progress >= target and target > 0:
-                        goal.status = GoalStatus.COMPLETED.value
-                    elif goal.deadline is not None:
-                        deadline = goal.deadline
-                        if deadline.tzinfo is None:
-                            deadline = deadline.replace(tzinfo=timezone.utc)
-                        if deadline < now:
-                            goal.status = GoalStatus.EXPIRED.value
-
-                await session.commit()
-                logger.info(
-                    "学习目标进度按需刷新完成: user_id=%s, goals=%d",
-                    user_id, len(active_goals),
-                )
-                return True
-        finally:
-            await engine.dispose()
+        await session.commit()
+        logger.info(
+            "学习目标进度按需刷新完成: user_id=%s, goals=%d",
+            user_id,
+            len(active_goals),
+        )
+        return True
 
     # ------------------------------------------------------------------
     # 7. 归档目标

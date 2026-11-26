@@ -640,7 +640,7 @@ npm --prefix frontend run docs:links
 - **ADHD Reader 默认开启的“只亮按钮”缺陷已修**：设置默认 true 时，首次 effect 常遇到 `markdownRef.current=null`（笔记数据未到），旧代码直接 return 后不再重跑；现在 root 不存在时观察 `document.body`，容器真正挂载后再接上遮罩/块类名/鼠标监听。`useAdhdReader.test.tsx` 与 `NoteDetail.test.tsx` 覆盖“ref 晚于 hook 挂载”和真实正文容器。
 - **免打扰时段存设备本地**：换设备不跟随（刻意选择）。
 - **日界/时区仍固定 Asia/Shanghai**：没有进本批。
-- **Alembic 015 不在测试库执行**：测试库用 `create_all`；生产走 Alembic，开发库走 `_migrate_sqlite()` 补列。
+- **Alembic 已退役（2026-11-19 拍板）**：任何环境的 schema 权威都是 `create_all` + `_migrate_sqlite()`；015 等迁移脚本只作历史留档。本文件旧口径「生产走 Alembic」作废。
 - **LLM 用量价格未配置时显示“未配置单价”**，不把 0 元当真实花费。
 
 ### 9.5 复跑命令

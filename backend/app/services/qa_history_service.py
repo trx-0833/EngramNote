@@ -27,7 +27,7 @@ import logging
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional, Sequence
 
-from sqlalchemy import and_, delete, func, or_, select, update
+from sqlalchemy import and_, delete, func, literal_column, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..config import get_settings
@@ -52,6 +52,66 @@ SOFT_DELETE_GRACE_DAYS = 30
 
 def _now() -> datetime:
     return datetime.now(timezone.utc)
+
+
+def insert_seq():
+    """`qa_turns` / `qa_sessions` 的**单调序**：SQLite 的 `rowid`
+
+    ## 为什么"最新"不能只按 `created_at` 定义（2026-11-23，M1 P1）
+
+    本机 Windows 的时钟粒度实测约 **15.6 ms**：连续两次 `datetime.now(utc)`
+    取值**逐字节相同**（2000/2000 采样）。于是同一个时钟刻度里写入的多行
+    `created_at` 完全并列，`ORDER BY created_at DESC` 的"第一行"就由
+    扫描顺序决定 —— 而不是插入顺序。原来的兜底是 `(created_at DESC, id DESC)`，
+    而 `id` 是**随机 UUID**：同一刻度内等于按随机数排 ⇒ "最新一条"可能在
+    几行之间随机命中，"最近 N 条"每页顺序不同、翻页会重复或漏行。
+
+    `rowid` 是 SQLite 的真插入序：单调递增、与时钟分辨率无关、**零迁移**
+    （`id` 是 VARCHAR 主键，SQLite 只在 `INTEGER PRIMARY KEY` 时才把它当
+    rowid 的别名，所以这几张表仍有真 rowid —— 同一件事在 `database.py:327`
+    与 `models/chunk.py:115` 都记过）。
+
+    ## 为什么仍然把 `created_at` 放在第一个排序键
+
+    它是对外的语义（"按时间"）。`rowid` 只作**同一刻度的 tiebreak**：
+    调用方看到的仍是时间序，只是并列时的顺序从"随机"变成"插入序"。
+    因此**不要**把 `created_at` 从查询里删掉 —— 删了就没法回答"早于某时刻"。
+
+    ⚠️ 两条已知边界（写进交付说明的「未解决风险」）：
+    ① 语义绑定 SQLite（本仓只用 SQLite，见 AGENTS.md §3；换库时这里要跟着换）；
+    ② `VACUUM` 有权重编号无 `INTEGER PRIMARY KEY` 表的 rowid —— 实测相对插入序
+       保持（VACUUM 按 rowid 序重建），但 SQLite 文档不承诺这一点（`待证`）。
+
+    ⚠️ 多表 JOIN 时必须写**表名前缀**（`literal_column("qa_turns.rowid")`）：
+    裸 `rowid` 在两张表都有的 JOIN 里是 ambiguous column，直接报错。
+    本模块的查询都是单表，因此这里用裸 `rowid`。
+    """
+    return literal_column("rowid")
+
+
+#: `rowid` 作为显式列取出来时的标签（只在本模块内部用）
+_SEQ_LABEL = "seq"
+
+
+async def _cursor_key(
+    db: AsyncSession,
+    turn_id: str,
+    *,
+    session_id: Optional[str] = None,
+) -> Optional[tuple[datetime, int]]:
+    """取某轮的游标键 `(created_at, rowid)`；不存在（或不在该会话里）返回 `None`
+
+    游标比较的**唯一**实现：`count_turns_before` / `recent_ok_turns` /
+    `get_session_with_turns` 三处都走它。三处口径一旦分叉，"还有更多"与
+    真的翻页就会互相矛盾（一个说还有，翻过去却是空页）。
+    """
+    stmt = select(QATurn.created_at, insert_seq().label(_SEQ_LABEL)).select_from(QATurn).where(QATurn.id == turn_id)
+    if session_id is not None:
+        stmt = stmt.where(QATurn.session_id == session_id)
+    row = (await db.execute(stmt)).first()
+    if row is None:
+        return None
+    return row[0], int(row[1])
 
 
 def _truncate(text: str, limit: int) -> str:
@@ -165,6 +225,7 @@ async def record_turn(
     source_hash: Optional[str] = None,
     latency_ms: Optional[int] = None,
     scope_note_ids: Optional[Sequence[str]] = None,
+    citation_audit: Optional[Dict[str, Any]] = None,
 ) -> Optional[QATurn]:
     """追加一轮并刷新会话的 `updated_at` / `turn_count` / `last_question`
 
@@ -198,9 +259,13 @@ async def record_turn(
             # `created_at` 由**应用侧**写入（第二轮审计"疑点 2"：SQLite 的
             # `CURRENT_TIMESTAMP` 只有秒级精度，同一秒内的多轮 `created_at` 完全相同，
             # 于是 `order_by(created_at, id)` 退化成按 UUID 排 —— 等价于随机）。
-            # 这一列是"轮次顺序"的唯一依据：`recent_ok_turns` 取最近 N 轮、
-            # 详情接口的 `turns_limit` 取最近 N 轮都靠它。微秒精度记下来，
-            # 同一秒内的顺序才是确定的；历史行仍可能是秒级值，混排时秒级更旧，符合直觉。
+            # 微秒精度记下来，同一秒内的顺序才是确定的；历史行仍可能是秒级值，
+            # 混排时秒级更旧，符合直觉。
+            #
+            # ⚠️ 但它**不是**顺序的**唯一**依据（2026-11-23，M1 P1）：Windows 时钟粒度
+            # 约 15.6ms，同一刻度内的几轮 `created_at` 仍会逐字节相同。所有定序/游标
+            # 查询都必须再带插入序 `rowid` 作 tiebreak（见 `insert_seq()`）——
+            # 这一列只负责"时间"这层对外语义。
             created_at=_now(),
             question=question,
             answer=answer,
@@ -212,6 +277,10 @@ async def record_turn(
             retrieval_status=retrieval_status,
             retrieval_query=retrieval_query,
             sources_json=json.dumps(clipped_sources, ensure_ascii=False) if clipped_sources else None,
+            # A2：引用审计（coverage / invalid_refs / cited_count / source_count）。
+            # 由调用方在答案完整之后算出（`citation_contract.audit_citation`），
+            # 本层只负责序列化 —— 服务层不该知道"多少算合格"。
+            citation_audit=(json.dumps(citation_audit, ensure_ascii=False) if citation_audit else None),
             # B4：生效后的检索范围（调用方已做越权交集）。`None` = 不限范围。
             scope_json=(json.dumps(sorted(scope_note_ids), ensure_ascii=False) if scope_note_ids is not None else None),
             context_turns=max(0, int(context_turns)),
@@ -300,7 +369,11 @@ async def get_or_create_session_for_note(
             QASession.deleted_at.is_(None),
             QASession.updated_at >= cutoff,
         )
-        .order_by(QASession.updated_at.desc())
+        # `updated_at` 会并列（同一 15.6ms 刻度内连着聊两篇不同的笔记时，
+        # "最后一次真的聊过"可以完全相同）⇒ 复用目标必须是确定的，否则同一个
+        # 用户对同一篇笔记会时而复用到 A 会话、时而复用到 B。tiebreak 用插入序
+        # `rowid`（见 `insert_seq()`）：并列时取**最近创建**的那个会话。
+        .order_by(QASession.updated_at.desc(), insert_seq().desc())
         .limit(1)
     )
     recent = (await db.execute(stmt)).scalars().first()
@@ -316,12 +389,22 @@ async def count_turns_before(db: AsyncSession, *, session_id: str, turn: QATurn)
 
     用 `count()` 而不是"再取一页看看"：前者是一条聚合查询、不传正文，
     后者会把最多 `limit` 轮的 `answer` 与 `sources_json` 白白读进内存。
+
+    ## 游标键必须是 `(created_at, rowid)`，不能是 `(created_at, id)`
+
+    与 `get_session_with_turns` 的游标口径**必须逐字一致**（两处不一致时
+    "还有更多"与真的翻页会互相矛盾）。`id` 是随机 UUID，同一时钟刻度内
+    按它比大小等于按随机数比大小 ⇒ 计数与翻页各数一份（见 `insert_seq`）。
     """
+    key = await _cursor_key(db, turn.id, session_id=session_id)
+    if key is None:
+        return 0
+    cursor_at, cursor_seq = key
     stmt = select(func.count(QATurn.id)).where(
         QATurn.session_id == session_id,
         or_(
-            QATurn.created_at < turn.created_at,
-            and_(QATurn.created_at == turn.created_at, QATurn.id < turn.id),
+            QATurn.created_at < cursor_at,
+            and_(QATurn.created_at == cursor_at, insert_seq() < cursor_seq),
         ),
     )
     return int((await db.execute(stmt)).scalar() or 0)
@@ -367,13 +450,18 @@ async def is_latest_turn(db: AsyncSession, *, session_id: str, turn_id: str) -> 
     只允许对最新一轮"重新生成"（2026-11-15 产品决定）：对历史轮替换会牵扯
     "它之后的轮次怎么办"—— 后面那些轮次是基于旧回答的追问，替换后就成了悬空引用。
     第一版把范围收在最新一轮，代价可控。
+
+    ⚠️ "最新"的 tiebreak 是 `rowid`（插入序），不是 `id`（随机 UUID）：
+    同一时钟刻度里写入的几轮 `created_at` 完全并列，按 UUID 排等于按随机数排，
+    于是"最新一轮"会随机落在其中一轮上 —— 表现是「重新生成」对某几轮时灵时不灵。
+    见 `insert_seq()`。
     """
     latest_id = (
         (
             await db.execute(
                 select(QATurn.id)
                 .where(QATurn.session_id == session_id, QATurn.status != TURN_STATUS_SUPERSEDED)
-                .order_by(QATurn.created_at.desc(), QATurn.id.desc())
+                .order_by(QATurn.created_at.desc(), insert_seq().desc())
                 .limit(1)
             )
         )
@@ -412,24 +500,47 @@ async def recent_ok_turns(
     session_id: str,
     user_id: str,
     limit: int,
+    before_turn_id: Optional[str] = None,
 ) -> List[QATurn]:
     """取最近 `limit` 条**成功**轮次（按时间升序返回，便于直接拼 `messages`）
 
     只取 `status='ok'`：失败轮次没有答案、中止轮次只有半截答案
     （计划 §4.4 —— 把半截答案当事实继承，比不给上下文更糟）。
+
+    ## `before_turn_id`：只取**这一轮之前**的若干轮
+
+    「重新生成」时上下文必须排除目标轮本身（否则模型看着自己上一版回答再答一遍）。
+    这个过滤**必须留在 SQL 里**并走 `(created_at, rowid)` 游标：
+    改造前是端点拿 Python 做 `t.created_at < retry_target.created_at`，
+    而同一时钟刻度内两轮 `created_at` **逐字节相同** ⇒ 目标轮之前、但落在
+    同一刻度的那些轮次被一起判成"不早于目标"而丢掉 —— 表现是"重新生成时
+    前面几轮上下文凭空消失"，且只在快机器/快夹具上出现。
+
+    ## 排序键
+
+    `(created_at, rowid)`：时间序仍然是第一语义，`rowid` 作同一刻度的
+    tiebreak（插入序，单调、与时钟分辨率无关）。见 `insert_seq()`。
     """
     if limit <= 0:
         return []
-    stmt = (
-        select(QATurn)
-        .where(
-            QATurn.session_id == session_id,
-            QATurn.user_id == user_id,
-            QATurn.status == TURN_STATUS_OK,
-        )
-        .order_by(QATurn.created_at.desc(), QATurn.id.desc())
-        .limit(int(limit))
+    stmt = select(QATurn).where(
+        QATurn.session_id == session_id,
+        QATurn.user_id == user_id,
+        QATurn.status == TURN_STATUS_OK,
     )
+    if before_turn_id:
+        key = await _cursor_key(db, before_turn_id, session_id=session_id)
+        if key is None:
+            # 游标不在这个会话里：当作"没有更早的"，而不是悄悄返回最新一页
+            return []
+        cursor_at, cursor_seq = key
+        stmt = stmt.where(
+            or_(
+                QATurn.created_at < cursor_at,
+                and_(QATurn.created_at == cursor_at, insert_seq() < cursor_seq),
+            )
+        )
+    stmt = stmt.order_by(QATurn.created_at.desc(), insert_seq().desc()).limit(int(limit))
     rows = (await db.execute(stmt)).scalars().all()
     return list(reversed(list(rows)))
 
@@ -454,6 +565,7 @@ async def persist_turn(
     source_hash: Optional[str] = None,
     latency_ms: Optional[int] = None,
     scope_note_ids: Optional[Sequence[str]] = None,
+    citation_audit: Optional[Dict[str, Any]] = None,
 ) -> Optional[QATurn]:
     """把一轮问答落库（**打开自己的 DB 会话**，与请求生命周期解耦）
 
@@ -502,6 +614,7 @@ async def persist_turn(
                 source_hash=source_hash,
                 latency_ms=latency_ms,
                 scope_note_ids=scope_note_ids,
+                citation_audit=citation_audit,
             )
             await write_db.commit()
             return turn
@@ -561,8 +674,18 @@ async def list_sessions(
             )
 
     total = (await db.execute(select(func.count()).select_from(stmt.subquery()))).scalar_one()
+    # 列表是 **offset/limit 分页**，所以排序必须是**全序**：`updated_at` 会并列
+    # （`record_turn` 用应用侧 `_now()` 写它，同一 15.6ms 刻度内的两个会话完全相同；
+    # 从未追加过轮次的会话更是 `server_default` 的秒级值），并列时 offset 分页
+    # 会跨页重复或漏行。tiebreak 同样用插入序 `rowid`（见 `insert_seq()`）。
     rows = (
-        (await db.execute(stmt.order_by(QASession.updated_at.desc()).offset((page - 1) * page_size).limit(page_size)))
+        (
+            await db.execute(
+                stmt.order_by(QASession.updated_at.desc(), insert_seq().desc())
+                .offset((page - 1) * page_size)
+                .limit(page_size)
+            )
+        )
         .scalars()
         .all()
     )
@@ -596,32 +719,37 @@ async def get_session_with_turns(
     turn_stmt = select(QATurn).where(QATurn.session_id == session.id, QATurn.status != TURN_STATUS_SUPERSEDED)
     if before_turn_id:
         # 游标分页（阶段 2）：取这一轮**之前**的 N 轮。
-        # 用 `(created_at, id)` 复合比较而不是只比 `created_at` —— 同一微秒内
-        # 两轮冲突时只比时间会漏行；`id` 是 UUID，只作稳定的 tiebreaker。
-        cursor = (
-            (await db.execute(select(QATurn).where(QATurn.session_id == session.id, QATurn.id == before_turn_id)))
-            .scalars()
-            .first()
-        )
-        if cursor is None:
+        #
+        # ⚠️ 游标键是 `(created_at, rowid)`，**不是** `(created_at, id)`（2026-11-23，M1）：
+        # 本机 Windows 时钟粒度约 15.6ms，同一刻度内多轮 `created_at` **逐字节相同**，
+        # 而 `id` 是随机 UUID ⇒ 按它比大小等于按随机数比大小，翻页会重复/漏行
+        # （"加载更早"偶尔跳出一条已经看过的，偶尔一条都取不到）。
+        # `rowid` 是插入序，单调且与时钟分辨率无关，见 `insert_seq()`。
+        key = await _cursor_key(db, before_turn_id, session_id=session.id)
+        if key is None:
             # 游标不在这个会话里：当作"没有更早的"，而不是悄悄返回最新一页
             # （后者会让前端点一次「加载更早」原地不动，看起来像 bug）。
             return session, []
+        cursor_at, cursor_seq = key
         turn_stmt = turn_stmt.where(
             or_(
-                QATurn.created_at < cursor.created_at,
-                and_(QATurn.created_at == cursor.created_at, QATurn.id < cursor.id),
+                QATurn.created_at < cursor_at,
+                and_(QATurn.created_at == cursor_at, insert_seq() < cursor_seq),
             )
         )
     if turns_limit is not None and turns_limit > 0:
         recent = (
-            (await db.execute(turn_stmt.order_by(QATurn.created_at.desc(), QATurn.id.desc()).limit(int(turns_limit))))
+            (
+                await db.execute(
+                    turn_stmt.order_by(QATurn.created_at.desc(), insert_seq().desc()).limit(int(turns_limit))
+                )
+            )
             .scalars()
             .all()
         )
         turns = list(reversed(list(recent)))
         return session, turns
-    turns = (await db.execute(turn_stmt.order_by(QATurn.created_at.asc(), QATurn.id.asc()))).scalars().all()
+    turns = (await db.execute(turn_stmt.order_by(QATurn.created_at.asc(), insert_seq().asc()))).scalars().all()
     return session, list(turns)
 
 

@@ -18,10 +18,11 @@ import pytest
 
 class TestScopeResolutionSingleSource:
     def _src(self) -> str:
-        return Path("app/api/understanding.py").read_text(encoding="utf-8")
+        # C3 拆分：/ask 与 /ask/stream（以及它们共用的 scope helper）都在 qa_stream.py
+        return Path("app/api/qa_stream.py").read_text(encoding="utf-8")
 
     def test_helper_exists(self):
-        from app.api.understanding import _resolve_scope_note_ids
+        from app.api.qa_stream import _resolve_scope_note_ids
 
         assert callable(_resolve_scope_note_ids)
 

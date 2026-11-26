@@ -105,3 +105,42 @@ class StorageUsage(BaseModel):
 
 class SettingsUsageResponse(BaseModel):
     storage: StorageUsage
+
+
+# ---------------------------------------------------------------------------
+# 备份状态 / 立即备份（2026-11-19，设置页「数据」组）
+#
+# 状态全部来自 `backup_service` 的既有产物（`_verify.json` 与快照目录本身），
+# 不引入任何新存储。
+# ---------------------------------------------------------------------------
+
+
+class BackupStatusResponse(BaseModel):
+    """`GET /api/settings/backup-status`：只读的备份状态行
+
+    - `last_success_at` 为**本地时间**的 ISO 字符串（快照目录名前缀
+      `%Y%m%d-%H%M%S` 的时间戳，与 `_verify.json` 的 `created_at` 同源）；
+      从未成功备份过时为 `null` —— 不用空串，让前端能区分"没有"与"未知"。
+    - `retention_keep` 是当前生效的保留份数（`backup_keep`，默认 14）。
+    """
+
+    backup_dir: str
+    snapshot_count: int = Field(..., ge=0)
+    total_size_bytes: int = Field(..., ge=0)
+    last_success_at: Optional[str] = None
+    retention_keep: int = Field(..., ge=0)
+
+
+class BackupNowResponse(BaseModel):
+    """`POST /api/settings/backup-now`（202）：备份已触发
+
+    - `mode="queued"`：Celery broker 可达，任务已入队（`task_id` 为句柄）；
+      完成时间取决于 worker，前端应在稍后刷新状态行。
+    - `mode="completed"`：broker 不可达，回退为**请求内直连执行**，
+      `ok` 表明快照与完整性校验是否成功（失败时该端点直接抛错，不会
+      返回 `ok=false` —— 保留字段是为了让契约自解释）。
+    """
+
+    mode: Literal["queued", "completed"]
+    task_id: Optional[str] = None
+    ok: Optional[bool] = None

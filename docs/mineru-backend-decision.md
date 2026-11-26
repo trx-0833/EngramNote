@@ -57,7 +57,7 @@
 ### 模型位置
 
 4.x 把模型统一放 `$MINERU_HOME/models`（**不再是 ModelScope 缓存目录**）。
-本项目把 `MINERU_HOME` 指向 `D:\engramnote\backend\data\mineru`（与其它模型同处），
+本项目把 `MINERU_HOME` 指向 `<REPO>\backend\data\mineru`（与其它模型同处），
 写在 `backend/.env`。档位 `standard` 需要两个仓库：
 
     MinerU-4_models_onnx              约 0.9 GB
@@ -209,7 +209,7 @@ pipeline，而是看 §4 的 4.0 升级 —— 4.0 默认走 ONNX CPU 小模型 
 
 ```powershell
 # 1) 复现「pipeline 跑不了」
-cd D:\engramnote\backend
+cd <REPO>\backend
 $env:MINERU_BACKEND='pipeline'; $env:MINERU_MODEL_SOURCE='local'
 & "$env:USERPROFILE\anaconda3\envs\mineru_env\python.exe" data\_uxwalk\_mineru_probe.py
 

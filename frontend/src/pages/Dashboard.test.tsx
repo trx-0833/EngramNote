@@ -133,8 +133,9 @@ describe('仪表盘：无活跃目标不算加载失败（走查报告 §4）', 
     );
 
     renderPage();
-    // 等页面把数据渲染出来（欢迎语来自 PageHeader，不依赖任何接口）
-    await screen.findByText('欢迎使用 EngramNote');
+    // 等页面把数据渲染出来——标题已改为按时段问候（体验微批 2026-11-21），
+    // 改等不变的副标语（tagline 不依赖任何接口也不随时段变化）
+    await screen.findByText(/AI 驱动的学习笔记管理与知识库工具/);
 
     expect(screen.queryByText(PARTIAL_FAILURE)).toBeNull();
     expect(screen.getByRole('link', { name: /邮件复习提醒/ })).toHaveAttribute(
@@ -149,7 +150,7 @@ describe('仪表盘：无活跃目标不算加载失败（走查报告 §4）', 
     mockedPlan.mockRejectedValue(apiError('INTERNAL_ERROR', 'INTERNAL_ERROR: 服务器内部错误'));
 
     renderPage();
-    await screen.findByText('欢迎使用 EngramNote');
+    await screen.findByText(/AI 驱动的学习笔记管理与知识库工具/);
 
     expect(await screen.findByText(PARTIAL_FAILURE)).toBeInTheDocument();
   });
@@ -158,7 +159,7 @@ describe('仪表盘：无活跃目标不算加载失败（走查报告 §4）', 
     mockedPlan.mockRejectedValue(new Error('Failed to fetch'));
 
     renderPage();
-    await screen.findByText('欢迎使用 EngramNote');
+    await screen.findByText(/AI 驱动的学习笔记管理与知识库工具/);
 
     expect(await screen.findByText(PARTIAL_FAILURE)).toBeInTheDocument();
   });

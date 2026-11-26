@@ -18,6 +18,8 @@ import { useAuth } from '../contexts/AuthContext';
 import { useTranslation, type MessageKey } from '../i18n';
 // 批次 B2：图标从 Unicode 码点改为 `Icon` 组件（唯一出口，见 visual-design-spec §4.2）
 import Icon, { type IconName } from './Icon';
+// 体验微批（2026-11-21）：答题复习入口的待办徽章（独立组件，不引入 useQuery 到 Sidebar 本体）
+import ReviewBadge from './ReviewBadge';
 // 侧边栏（含移动端抽屉）的类名归模块所有（overhaul-plan 5.6 序 9）：
 // `layout.css` 的整节 + `responsive.css` 里命中同一批类名的窄屏规则一起搬了进来
 // —— 类名哈希后留在补丁层里的选择器会永远选不中，见 Sidebar.module.css 文件头
@@ -61,8 +63,13 @@ const NAV_SECTIONS: { titleKey: MessageKey | null; items: NavItem[] }[] = [
     titleKey: 'nav.sectionLearning',
     items: [
       { path: '/today', labelKey: 'nav.today', icon: 'today' },
+      // C18（2026-11-20）：上传进入学习组一级——此前只有笔记组旁的 ↑ 小图标
+      // （走查 §2.6 批评的「入口隐蔽」），新用户找不到上传入口
+      { path: '/upload', labelKey: 'nav.upload', icon: 'upload' },
+      // 2026-11 审计 02 导航收口：答题复习是旗舰闭环，必须一级可达；
+      // 「答题复习 / 卡片复习」两个入口靠文案与图形分开（此前心智混同）
+      { path: '/review', labelKey: 'nav.review', icon: 'review' },
       { path: '/review/cards', labelKey: 'nav.reviewCards', icon: 'review-cards' },
-      { path: '/daily', labelKey: 'nav.daily', icon: 'daily' },
       { path: '/projects', labelKey: 'nav.projects', icon: 'projects' },
       { path: '/assessment', labelKey: 'nav.assessment', icon: 'assessment' },
       { path: '/goals', labelKey: 'nav.goals', icon: 'goals' },
@@ -188,21 +195,11 @@ export default function Sidebar({
                       <Icon name={item.icon} size={20} />
                     </span>
                     <span className={styles.sidebarItemLabel}>{t(item.labelKey)}</span>
+                    {item.path === '/review' && <ReviewBadge />}
                   </button>
-                  {/* 上传快捷入口在笔记分组 */}
-                  {item.path === '/notes' && !collapsed && (
-                    <button
-                      className={styles.sidebarItemAction}
-                      onClick={() => handleNav('/upload')}
-                      aria-label={t('nav.uploadAction')}
-                    >
-                      {/* 批次 B3：ASCII `+` 换 `<Icon name="upload" />` ——
-                          这个按钮的动作是「上传资料」（它就是 aria-label），
-                          `+` 只是"加东西"的权宜字形；语义名按动作取，
-                          所以不并到 `add`（那是"新建一条记录"）。 */}
-                      <Icon name="upload" size={16} />
-                    </button>
-                  )}
+                  {/* C18（2026-11-20）：上传已进学习组一级导航，笔记分组旁的
+                      ↑ 快捷入口移除——两个入口通往同一页面，且此前就是
+                      走查 §2.6 批评的「入口隐蔽」形态。 */}
                 </div>
               ))}
             </div>

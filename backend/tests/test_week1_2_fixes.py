@@ -28,7 +28,7 @@ import pytest
 # 路径设置：确保能导入项目模块
 # ---------------------------------------------------------------------------
 BACKEND_DIR = Path(__file__).resolve().parent.parent  # EngramNote/backend
-ENGRAMNOTE_DIR = BACKEND_DIR.parent                   # EngramNote
+ENGRAMNOTE_DIR = BACKEND_DIR.parent  # EngramNote
 
 # 将 backend 目录加入 sys.path（使 app 可被 import）
 _backend_dir = str(BACKEND_DIR)
@@ -37,7 +37,6 @@ if _backend_dir not in sys.path:
 
 # 测试用真实 PDF 文件路径
 REAL_PDF_PATH = real_pdf_path()
-
 
 
 # 真实语料只从 TEST_PDF_PATH 取（仓库里不留个人/客户数据）；未设置则整模块跳过。
@@ -94,9 +93,7 @@ class TestTokenExpired401:
                 "/api/auth/me",
                 headers={"Authorization": "Bearer invalid_token_here"},
             )
-            assert response.status_code == 401, (
-                f"无效 Token 应返回 401，实际返回 {response.status_code}"
-            )
+            assert response.status_code == 401, f"无效 Token 应返回 401，实际返回 {response.status_code}"
 
     @pytest.mark.asyncio
     async def test_no_token_returns_401(self):
@@ -108,9 +105,7 @@ class TestTokenExpired401:
         transport = ASGITransport(app=app)
         async with AsyncClient(transport=transport, base_url="http://test") as client:
             response = await client.get("/api/auth/me")
-            assert response.status_code == 401, (
-                f"无 Token 应返回 401，实际返回 {response.status_code}"
-            )
+            assert response.status_code == 401, f"无 Token 应返回 401，实际返回 {response.status_code}"
 
     @pytest.mark.asyncio
     async def test_expired_token_returns_401(self):
@@ -128,9 +123,7 @@ class TestTokenExpired401:
             "sub": "test-user-id",
             "exp": 0,  # 1970-01-01，已过期
         }
-        expired_token = jwt.encode(
-            expired_payload, settings.jwt_secret_key, algorithm=settings.jwt_algorithm
-        )
+        expired_token = jwt.encode(expired_payload, settings.jwt_secret_key, algorithm=settings.jwt_algorithm)
 
         from httpx import ASGITransport, AsyncClient
 
@@ -142,9 +135,7 @@ class TestTokenExpired401:
                 "/api/auth/me",
                 headers={"Authorization": f"Bearer {expired_token}"},
             )
-            assert response.status_code == 401, (
-                f"过期 Token 应返回 401，实际返回 {response.status_code}"
-            )
+            assert response.status_code == 401, f"过期 Token 应返回 401，实际返回 {response.status_code}"
 
 
 # ===========================================================================
@@ -166,9 +157,7 @@ class TestUsernameValidation:
 
         valid_usernames = ["ab", "ABC", "abc123", "testuser2024", "01", "aB0"]
         for username in valid_usernames:
-            req = UserRegisterRequest(
-                email="test@example.com", username=username, password="Str0ngPass!"
-            )
+            req = UserRegisterRequest(email="test@example.com", username=username, password="Str0ngPass!")
             assert req.username == username, f"合法用户名 '{username}' 应通过校验"
 
     def test_rejects_special_characters(self):
@@ -178,19 +167,17 @@ class TestUsernameValidation:
         from app.schemas.user import UserRegisterRequest
 
         invalid_usernames = [
-            "test_user",   # 下划线
-            "test-user",   # 连字符
-            "测试用户",     # 中文
-            "user@name",   # @
-            "user name",   # 空格
-            "user.name",   # 点号
-            "user+tag",    # 加号
+            "test_user",  # 下划线
+            "test-user",  # 连字符
+            "测试用户",  # 中文
+            "user@name",  # @
+            "user name",  # 空格
+            "user.name",  # 点号
+            "user+tag",  # 加号
         ]
         for username in invalid_usernames:
             with pytest.raises(ValidationError, match="string_pattern_mismatch"):
-                UserRegisterRequest(
-                    email="test@example.com", username=username, password="Str0ngPass!"
-                )
+                UserRegisterRequest(email="test@example.com", username=username, password="Str0ngPass!")
 
     def test_min_max_length(self):
         """用户名长度校验：1字符太短、2字符合法、50字符合法、51字符太长"""
@@ -200,28 +187,20 @@ class TestUsernameValidation:
 
         # 太短：1 个字符
         with pytest.raises(ValidationError):
-            UserRegisterRequest(
-                email="test@example.com", username="a", password="Str0ngPass!"
-            )
+            UserRegisterRequest(email="test@example.com", username="a", password="Str0ngPass!")
 
         # 合法：2 个字符
-        req = UserRegisterRequest(
-            email="test@example.com", username="ab", password="Str0ngPass!"
-        )
+        req = UserRegisterRequest(email="test@example.com", username="ab", password="Str0ngPass!")
         assert req.username == "ab"
 
         # 合法：50 个字符
         long_username = "a" * 50
-        req = UserRegisterRequest(
-            email="test@example.com", username=long_username, password="Str0ngPass!"
-        )
+        req = UserRegisterRequest(email="test@example.com", username=long_username, password="Str0ngPass!")
         assert req.username == long_username
 
         # 太长：51 个字符
         with pytest.raises(ValidationError):
-            UserRegisterRequest(
-                email="test@example.com", username="a" * 51, password="Str0ngPass!"
-            )
+            UserRegisterRequest(email="test@example.com", username="a" * 51, password="Str0ngPass!")
 
     def test_frontend_regex_matches_backend(self):
         """前端正则 ^[a-zA-Z0-9]+$ 与后端 pattern 行为一致
@@ -243,15 +222,14 @@ class TestUsernameValidation:
             "测试用户": False,
             "user@name": False,
             "user name": False,
-            "a": True,   # 前端正则不检查长度，只检查字符集
+            "a": True,  # 前端正则不检查长度，只检查字符集
             "aB0": True,
         }
 
         for username, expected_valid in test_cases.items():
             frontend_result = bool(frontend_pattern.match(username))
             assert frontend_result == expected_valid, (
-                f"用户名 '{username}'：前端正则校验结果为 {frontend_result}，"
-                f"期望为 {expected_valid}"
+                f"用户名 '{username}'：前端正则校验结果为 {frontend_result}，期望为 {expected_valid}"
             )
 
 
@@ -292,28 +270,20 @@ class TestPageMarkerInsertion:
         )
 
         # 写入临时 content_list.json
-        with tempfile.NamedTemporaryFile(
-            mode="w", suffix=".json", delete=False, encoding="utf-8"
-        ) as f:
+        with tempfile.NamedTemporaryFile(mode="w", suffix=".json", delete=False, encoding="utf-8") as f:
             json.dump(content_list, f, ensure_ascii=False)
             content_list_path = Path(f.name)
 
         try:
-            result = _insert_page_markers_from_content_list(
-                md_content, content_list_path, start_page_id=0
-            )
+            result = _insert_page_markers_from_content_list(md_content, content_list_path, start_page_id=0)
 
             # 验证页码标签存在
             page_markers = re.findall(r"<!-- page=(\d+) -->", result)
-            assert len(page_markers) == 3, (
-                f"应插入 3 个页码标签，实际插入 {len(page_markers)} 个"
-            )
+            assert len(page_markers) == 3, f"应插入 3 个页码标签，实际插入 {len(page_markers)} 个"
 
             # 验证页码值
             page_numbers = [int(n) for n in page_markers]
-            assert page_numbers == [1, 2, 3], (
-                f"页码应为 [1, 2, 3]，实际为 {page_numbers}"
-            )
+            assert page_numbers == [1, 2, 3], f"页码应为 [1, 2, 3]，实际为 {page_numbers}"
 
             # 验证标签位置：每个标签应在对应页面内容之前
             assert "<!-- page=1 -->" in result
@@ -333,24 +303,18 @@ class TestPageMarkerInsertion:
 
         md_content = "分块内容A\n分块内容B\n"
 
-        with tempfile.NamedTemporaryFile(
-            mode="w", suffix=".json", delete=False, encoding="utf-8"
-        ) as f:
+        with tempfile.NamedTemporaryFile(mode="w", suffix=".json", delete=False, encoding="utf-8") as f:
             json.dump(content_list, f, ensure_ascii=False)
             content_list_path = Path(f.name)
 
         try:
-            result = _insert_page_markers_from_content_list(
-                md_content, content_list_path, start_page_id=5
-            )
+            result = _insert_page_markers_from_content_list(md_content, content_list_path, start_page_id=5)
 
             page_markers = re.findall(r"<!-- page=(\d+) -->", result)
             page_numbers = [int(n) for n in page_markers]
             # page_idx=0 + 1 + start_page_id=5 = 6
             # page_idx=1 + 1 + start_page_id=5 = 7
-            assert page_numbers == [6, 7], (
-                f"start_page_id=5 时页码应为 [6, 7]，实际为 {page_numbers}"
-            )
+            assert page_numbers == [6, 7], f"start_page_id=5 时页码应为 [6, 7]，实际为 {page_numbers}"
         finally:
             content_list_path.unlink(missing_ok=True)
 
@@ -360,16 +324,12 @@ class TestPageMarkerInsertion:
 
         md_content = "原始内容\n不变\n"
 
-        with tempfile.NamedTemporaryFile(
-            mode="w", suffix=".json", delete=False, encoding="utf-8"
-        ) as f:
+        with tempfile.NamedTemporaryFile(mode="w", suffix=".json", delete=False, encoding="utf-8") as f:
             json.dump([], f)
             content_list_path = Path(f.name)
 
         try:
-            result = _insert_page_markers_from_content_list(
-                md_content, content_list_path, start_page_id=0
-            )
+            result = _insert_page_markers_from_content_list(md_content, content_list_path, start_page_id=0)
             assert result == md_content, "空 content_list 应返回原始 Markdown"
         finally:
             content_list_path.unlink(missing_ok=True)
@@ -381,9 +341,7 @@ class TestPageMarkerInsertion:
         md_content = "原始内容\n不变\n"
         nonexistent_path = Path("/tmp/nonexistent_content_list_12345.json")
 
-        result = _insert_page_markers_from_content_list(
-            md_content, nonexistent_path, start_page_id=0
-        )
+        result = _insert_page_markers_from_content_list(md_content, nonexistent_path, start_page_id=0)
         assert result == md_content, "文件不存在时应返回原始 Markdown"
 
     def test_duplicate_text_across_pages(self):
@@ -400,30 +358,22 @@ class TestPageMarkerInsertion:
 
         md_content = "你好\n中国\n你好\n世界\n"
 
-        with tempfile.NamedTemporaryFile(
-            mode="w", suffix=".json", delete=False, encoding="utf-8"
-        ) as f:
+        with tempfile.NamedTemporaryFile(mode="w", suffix=".json", delete=False, encoding="utf-8") as f:
             json.dump(content_list, f, ensure_ascii=False)
             content_list_path = Path(f.name)
 
         try:
-            result = _insert_page_markers_from_content_list(
-                md_content, content_list_path, start_page_id=0
-            )
+            result = _insert_page_markers_from_content_list(md_content, content_list_path, start_page_id=0)
 
             page_markers = re.findall(r"<!-- page=(\d+) -->", result)
             page_numbers = [int(n) for n in page_markers]
-            assert page_numbers == [1, 2, 3, 4], (
-                f"页码应为 [1, 2, 3, 4]，实际为 {page_numbers}"
-            )
+            assert page_numbers == [1, 2, 3, 4], f"页码应为 [1, 2, 3, 4]，实际为 {page_numbers}"
 
             # 验证页码标签在 markdown 中的出现顺序与页码递增一致
-            marker_positions = [
-                result.index(f"<!-- page={n} -->") for n in page_numbers
-            ]
+            marker_positions = [result.index(f"<!-- page={n} -->") for n in page_numbers]
             for i in range(1, len(marker_positions)):
                 assert marker_positions[i] > marker_positions[i - 1], (
-                    f"page={page_numbers[i]} 出现在 page={page_numbers[i-1]} 之前，顺序错乱"
+                    f"page={page_numbers[i]} 出现在 page={page_numbers[i - 1]} 之前，顺序错乱"
                 )
         finally:
             content_list_path.unlink(missing_ok=True)
@@ -443,22 +393,16 @@ class TestPageMarkerInsertion:
 
         md_content = "正文开始\n第二页正文\n"
 
-        with tempfile.NamedTemporaryFile(
-            mode="w", suffix=".json", delete=False, encoding="utf-8"
-        ) as f:
+        with tempfile.NamedTemporaryFile(mode="w", suffix=".json", delete=False, encoding="utf-8") as f:
             json.dump(content_list, f, ensure_ascii=False)
             content_list_path = Path(f.name)
 
         try:
-            result = _insert_page_markers_from_content_list(
-                md_content, content_list_path, start_page_id=0
-            )
+            result = _insert_page_markers_from_content_list(md_content, content_list_path, start_page_id=0)
 
             page_markers = re.findall(r"<!-- page=(\d+) -->", result)
             page_numbers = [int(n) for n in page_markers]
-            assert page_numbers == [1, 2], (
-                f"排除辅助类型后页码应为 [1, 2]，实际为 {page_numbers}"
-            )
+            assert page_numbers == [1, 2], f"排除辅助类型后页码应为 [1, 2]，实际为 {page_numbers}"
 
             # aside_text 和 header 的文本不应出现在定位逻辑中
             # 验证 page=1 在 "正文开始" 之前，page=2 在 "第二页正文" 之前
@@ -484,31 +428,22 @@ class TestPageMarkerInsertion:
 
         md_content = "\\*\\*\\*你好\n\\*\\*\\*中国\n\\*\\*\\*你好\n\\*\\*\\*世界\n"
 
-        with tempfile.NamedTemporaryFile(
-            mode="w", suffix=".json", delete=False, encoding="utf-8"
-        ) as f:
+        with tempfile.NamedTemporaryFile(mode="w", suffix=".json", delete=False, encoding="utf-8") as f:
             json.dump(content_list, f, ensure_ascii=False)
             content_list_path = Path(f.name)
 
         try:
-            result = _insert_page_markers_from_content_list(
-                md_content, content_list_path, start_page_id=0
-            )
+            result = _insert_page_markers_from_content_list(md_content, content_list_path, start_page_id=0)
 
             page_markers = re.findall(r"<!-- page=(\d+) -->", result)
             page_numbers = [int(n) for n in page_markers]
-            assert page_numbers == [1, 2, 3, 4], (
-                f"页码应为 [1, 2, 3, 4]，实际为 {page_numbers}"
-            )
+            assert page_numbers == [1, 2, 3, 4], f"页码应为 [1, 2, 3, 4]，实际为 {page_numbers}"
 
             # 关键断言：页码标签在文档中的出现顺序必须递增
-            marker_positions = [
-                result.index(f"<!-- page={n} -->") for n in page_numbers
-            ]
+            marker_positions = [result.index(f"<!-- page={n} -->") for n in page_numbers]
             for i in range(1, len(marker_positions)):
                 assert marker_positions[i] > marker_positions[i - 1], (
-                    f"<!-- page={page_numbers[i]} --> 出现在 "
-                    f"<!-- page={page_numbers[i-1]} --> 之前，顺序错乱！"
+                    f"<!-- page={page_numbers[i]} --> 出现在 <!-- page={page_numbers[i - 1]} --> 之前，顺序错乱！"
                 )
         finally:
             content_list_path.unlink(missing_ok=True)
@@ -528,19 +463,13 @@ class TestPageMarkerInsertion:
         默认跳过；显式运行：
             ENGRAMNOTE_ALLOW_NETWORK_TESTS=1 python -m pytest tests/test_week1_2_fixes.py -m integration
         """
-        if not os.path.exists(REAL_PDF_PATH):
-            pytest.skip(f"测试文件不存在: {REAL_PDF_PATH}")
-
         # 加载 MinerU API 配置
         _load_env_for_mineru()
 
         # 检查 API Token 是否已配置
         api_token = os.environ.get("MINERU_API_TOKEN", "")
         if not api_token:
-            pytest.skip(
-                "MINERU_API_TOKEN 未配置，跳过云端 PDF 转换测试。"
-                "请在 backend/.env 中设置 MINERU_API_TOKEN"
-            )
+            pytest.skip("MINERU_API_TOKEN 未配置，跳过云端 PDF 转换测试。请在 backend/.env 中设置 MINERU_API_TOKEN")
 
         from app.services.mineru.converter import convert
 
@@ -562,29 +491,22 @@ class TestPageMarkerInsertion:
 
         # 验证页码标签存在
         page_markers = re.findall(r"<!-- page=(\d+) -->", result.markdown_content)
-        assert len(page_markers) > 0, (
-            "Markdown 中未找到页码标签 <!-- page=N -->，"
-            "页码标签插入功能可能未生效"
-        )
+        assert len(page_markers) > 0, "Markdown 中未找到页码标签 <!-- page=N -->，页码标签插入功能可能未生效"
 
         # 验证页码从1开始
         page_numbers = [int(n) for n in page_markers]
-        assert page_numbers[0] == 1, (
-            f"第一个页码应为1，实际为 {page_numbers[0]}"
-        )
+        assert page_numbers[0] == 1, f"第一个页码应为1，实际为 {page_numbers[0]}"
 
         # 验证页码递增（不允许递减）
         for i in range(1, len(page_numbers)):
             assert page_numbers[i] > page_numbers[i - 1], (
-                f"页码应递增：page={page_numbers[i-1]} 后出现 page={page_numbers[i]}"
+                f"页码应递增：page={page_numbers[i - 1]} 后出现 page={page_numbers[i]}"
             )
 
         # 验证页码数量与元数据中的页数一致
         if result.metadata and "page_count" in result.metadata:
             expected_pages = result.metadata["page_count"]
-            assert page_numbers[-1] <= expected_pages, (
-                f"最大页码 {page_numbers[-1]} 超过文档总页数 {expected_pages}"
-            )
+            assert page_numbers[-1] <= expected_pages, f"最大页码 {page_numbers[-1]} 超过文档总页数 {expected_pages}"
 
         print("  真实 PDF 测试结果：")
         print("  文件: 劳动合同书.pdf")
@@ -627,8 +549,7 @@ class TestMineruBackendConfig:
             f"mineru_backend 取值非法: '{s.mineru_backend}'"
         )
         assert s.mineru_backend == "vlm-http-client", (
-            f"mineru_backend 默认值应为 'vlm-http-client'（云端，无需下载 7GB 模型），"
-            f"实际为 '{s.mineru_backend}'"
+            f"mineru_backend 默认值应为 'vlm-http-client'（云端，无需下载 7GB 模型），实际为 '{s.mineru_backend}'"
         )
 
     def test_mineru_backend_from_env(self):
@@ -642,8 +563,7 @@ class TestMineruBackendConfig:
             os.environ["MINERU_BACKEND"] = "vlm-http-client"
             s = Settings()
             assert s.mineru_backend == "vlm-http-client", (
-                f"环境变量设置后 mineru_backend 应为 'vlm-http-client'，"
-                f"实际为 '{s.mineru_backend}'"
+                f"环境变量设置后 mineru_backend 应为 'vlm-http-client'，实际为 '{s.mineru_backend}'"
             )
         finally:
             # 恢复原始值
@@ -679,8 +599,7 @@ class TestMineruBackendConfig:
 
         # 1. task 函数签名里有 backend 且默认 None
         task_fn = next(
-            (n for n in ast.walk(tree)
-             if isinstance(n, ast.FunctionDef) and n.name == "convert_document_task"),
+            (n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) and n.name == "convert_document_task"),
             None,
         )
         assert task_fn is not None, "未找到 convert_document_task"
@@ -689,10 +608,9 @@ class TestMineruBackendConfig:
 
         # 2. 函数体内确实调用 _convert_document，并把 backend 作为关键字或位置参数传入
         calls = [
-            n for n in ast.walk(task_fn)
-            if isinstance(n, ast.Call)
-            and isinstance(n.func, ast.Name)
-            and n.func.id == "_convert_document"
+            n
+            for n in ast.walk(task_fn)
+            if isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id == "_convert_document"
         ]
         assert calls, "convert_document_task 未调用 _convert_document"
 
@@ -701,8 +619,7 @@ class TestMineruBackendConfig:
             if any(kw.arg == "backend" for kw in call.keywords):
                 passed = True
             # 位置参数：第 4 个（索引 3）是 backend
-            if len(call.args) >= 4 and isinstance(call.args[3], ast.Name) \
-                    and call.args[3].id == "backend":
+            if len(call.args) >= 4 and isinstance(call.args[3], ast.Name) and call.args[3].id == "backend":
                 passed = True
         assert passed, "convert_document_task 未把 backend 传给 _convert_document"
 
@@ -714,14 +631,11 @@ class TestMineruBackendConfig:
 
         # 不应包含硬编码的 backend="vlm-http-client"
         assert 'backend="vlm-http-client"' not in source, (
-            "convert_tasks.py 中仍包含硬编码的 backend=\"vlm-http-client\"，"
-            "应改为从 settings.mineru_backend 读取"
+            'convert_tasks.py 中仍包含硬编码的 backend="vlm-http-client"，应改为从 settings.mineru_backend 读取'
         )
 
         # 应包含 settings.mineru_backend 引用
-        assert "settings.mineru_backend" in source, (
-            "convert_tasks.py 中未引用 settings.mineru_backend"
-        )
+        assert "settings.mineru_backend" in source, "convert_tasks.py 中未引用 settings.mineru_backend"
 
 
 # ===========================================================================
@@ -748,9 +662,7 @@ class TestUploadBackendParameter:
         source = upload_py_path.read_text(encoding="utf-8")
 
         # 验证 Form(None) 表示可选
-        assert "Form(None)" in source, (
-            "backend 参数的 Form() 默认值应为 None"
-        )
+        assert "Form(None)" in source, "backend 参数的 Form() 默认值应为 None"
 
     def test_upload_file_in_client_ts_accepts_backend(self):
         """验证前端上传 API 接受 backend 参数
@@ -761,12 +673,7 @@ class TestUploadBackendParameter:
         而不是"backend 这个词出现在某个特定文件里"。
         """
         api_dir = BACKEND_DIR.parent / "frontend" / "src" / "api"
-        if not api_dir.exists():
-            pytest.skip("前端 src/api 目录不存在")
-
-        source = "\n".join(
-            f.read_text(encoding="utf-8") for f in sorted(api_dir.rglob("*.ts"))
-        )
+        source = "\n".join(f.read_text(encoding="utf-8") for f in sorted(api_dir.rglob("*.ts")))
 
         # 验证上传接口接受 backend 参数
         assert "backend" in source, "前端上传 API 中未找到 backend 参数"
@@ -777,12 +684,7 @@ class TestUploadBackendParameter:
 
     def test_upload_tsx_has_backend_options(self):
         """验证前端 Upload.tsx 中包含解析方式选择按钮"""
-        upload_tsx_path = (
-            BACKEND_DIR.parent / "frontend" / "src" / "pages" / "Upload.tsx"
-        )
-        if not upload_tsx_path.exists():
-            pytest.skip("前端 Upload.tsx 文件不存在")
-
+        upload_tsx_path = BACKEND_DIR.parent / "frontend" / "src" / "pages" / "Upload.tsx"
         source = upload_tsx_path.read_text(encoding="utf-8")
 
         # 验证 BACKEND_OPTIONS 常量
@@ -790,9 +692,7 @@ class TestUploadBackendParameter:
         # 验证 parseBackend 状态
         assert "parseBackend" in source, "Upload.tsx 中未找到 parseBackend 状态"
         # 验证传递给 uploadFile
-        assert "parseBackend" in source and "uploadFile" in source, (
-            "Upload.tsx 中未将 parseBackend 传递给 uploadFile"
-        )
+        assert "parseBackend" in source and "uploadFile" in source, "Upload.tsx 中未将 parseBackend 传递给 uploadFile"
 
     def test_celery_task_receives_backend_from_upload(self):
         """验证 upload.py 将 backend 参数传递给 Celery 任务"""
@@ -800,9 +700,7 @@ class TestUploadBackendParameter:
         source = upload_py_path.read_text(encoding="utf-8")
 
         # 验证 convert_document_task.delay 调用中包含 backend
-        assert "backend=backend" in source, (
-            "upload.py 中未将 backend 参数传递给 Celery 任务"
-        )
+        assert "backend=backend" in source, "upload.py 中未将 backend 参数传递给 Celery 任务"
 
 
 # ===========================================================================
@@ -816,25 +714,15 @@ class TestPdfBloatFix:
     def test_intake_uses_pymupdf_insert_pdf(self):
         """intake.py 中 _split_pdf 应使用 PyMuPDF 的 insert_pdf"""
         intake_path = BACKEND_DIR / "app" / "services" / "mineru" / "intake.py"
-        if not intake_path.exists():
-            pytest.skip("app/services/mineru/intake.py 文件不存在")
-
         source = intake_path.read_text(encoding="utf-8")
 
         # 验证使用 insert_pdf（PyMuPDF 的方法，防止资源膨胀）
-        assert "insert_pdf" in source, (
-            "intake.py 中未使用 insert_pdf，PDF 分块可能仍有资源膨胀问题"
-        )
+        assert "insert_pdf" in source, "intake.py 中未使用 insert_pdf，PDF 分块可能仍有资源膨胀问题"
 
     def test_intake_has_strip_unused_resources(self):
         """intake.py 应包含 _strip_unused_resources 函数"""
         intake_path = BACKEND_DIR / "app" / "services" / "mineru" / "intake.py"
-        if not intake_path.exists():
-            pytest.skip("app/services/mineru/intake.py 文件不存在")
-
         source = intake_path.read_text(encoding="utf-8")
 
         # 验证存在清理未引用资源的函数
-        assert "_strip_unused_resources" in source, (
-            "intake.py 中未找到 _strip_unused_resources 函数"
-        )
+        assert "_strip_unused_resources" in source, "intake.py 中未找到 _strip_unused_resources 函数"

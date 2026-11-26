@@ -86,6 +86,7 @@ class Chunk(BaseModel):
         embedding_dim: 向量维度；NULL 表示尚未嵌入
         embedding: 向量 BLOB（float32 小端拼接）
     """
+
     __tablename__ = "chunks"
 
     #: 覆盖基类的 VARCHAR 主键，改为**普通唯一列**
@@ -100,7 +101,10 @@ class Chunk(BaseModel):
     #: 让 `chunk_rowid` 单独作整数主键后，它才是真正的 rowid；
     #: `id` 仍保留唯一约束，业务代码照旧按 `id` 引用，不受影响。
     id: Mapped[str] = mapped_column(
-        String, unique=True, nullable=False, index=True,
+        String,
+        unique=True,
+        nullable=False,
+        index=True,
         default=lambda: str(__import__("uuid").uuid4()),
     )
 
@@ -116,16 +120,10 @@ class Chunk(BaseModel):
     #: 实测症状：`MATCH "浮充"` 单独查 FTS 表能返回 30 条，
     #: 但 `chunks_fts JOIN chunks ON c.rowid = f.rowid` 返回 0 条。
     #: 这类"索引建好了却查不出东西"最难排查，因此显式提供一个整数主键。
-    chunk_rowid: Mapped[int] = mapped_column(
-        Integer, primary_key=True, autoincrement=True, nullable=False
-    )
+    chunk_rowid: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True, nullable=False)
 
-    user_id: Mapped[str] = mapped_column(
-        String, ForeignKey("users.id"), nullable=False, index=True
-    )
-    note_id: Mapped[str] = mapped_column(
-        String, ForeignKey("notes.id"), nullable=False, index=True
-    )
+    user_id: Mapped[str] = mapped_column(String, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    note_id: Mapped[str] = mapped_column(String, ForeignKey("notes.id"), nullable=False, index=True)
     index: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
 
     content: Mapped[str] = mapped_column(Text, nullable=False)
@@ -154,9 +152,7 @@ class Chunk(BaseModel):
     embedding: Mapped[Optional[bytes]] = mapped_column(LargeBinary, nullable=True)
     # 检索热路径要按用户过滤 + 只取已嵌入的行，这里冗余一个布尔标记，
     # 避免每次检索都对 BLOB 列做 IS NOT NULL 判断
-    has_embedding: Mapped[bool] = mapped_column(
-        Boolean, nullable=False, default=False, server_default="0"
-    )
+    has_embedding: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="0")
 
     __table_args__ = (
         # 同一笔记内 index 唯一：重建索引时按 (note_id, index) 幂等覆盖
@@ -166,10 +162,7 @@ class Chunk(BaseModel):
     )
 
     def __repr__(self) -> str:  # pragma: no cover - 调试用
-        return (
-            f"<Chunk note={self.note_id} idx={self.index} "
-            f"chars={self.char_start}-{self.char_end}>"
-        )
+        return f"<Chunk note={self.note_id} idx={self.index} chars={self.char_start}-{self.char_end}>"
 
 
 def pack_vector(values) -> bytes:

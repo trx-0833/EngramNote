@@ -25,10 +25,10 @@
 
 from typing import Optional
 
+import asyncio
 import os
 import tempfile
 import time
-import traceback
 import logging
 from pathlib import Path
 
@@ -39,6 +39,7 @@ from .celery_app import celery_app
 from .celery_app import LONG_TASK_SOFT_TIME_LIMIT, LONG_TASK_TIME_LIMIT
 from .common import (
     get_sync_session as _get_sync_session,
+    get_note_status as _get_note_status,
     update_note_status as _update_note_status,
     # 任务追踪（阶段 1′ 1.7）：进度上报 + 生命周期包装
     begin_task_run as _begin_task_run,
@@ -115,12 +116,15 @@ async def _convert_document(
     logger.info("文档转换开始: note_id=%s, source_type=%s", note_id, source_type)
     await _report_progress(task_id, 0.05, "正在准备文件")
 
-    # 检查笔记是否已被用户删除（状态为 failed 且 error_message 为 "用户手动删除"）
+    # 检查笔记是否已被删除/移入回收站（2026-11 审计 01-B2，pipeline-mechanism-plan #40）：
+    # 旧判据按字面文案「用户手动删除」匹配，而回收站实际写入的是
+    # 「用户移入回收站」——判据从未命中，回收站笔记的链路照跑不误。
+    # 现改看 trashed_at：回收站/已删笔记的任务入口一律短路。
     session_factory = _get_sync_session()
     async with session_factory() as session:
         note = await session.get(Note, note_id)
-        if not note or (note.status == NoteStatus.failed and note.error_message == "用户手动删除"):
-            logger.info(f"笔记 {note_id} 已被用户删除，跳过转换任务")
+        if not note or note.trashed_at is not None:
+            logger.info(f"笔记 {note_id} 已在回收站或已删除，跳过转换任务")
             return
     from ..services.storage_service import (
         download_file,
@@ -158,7 +162,21 @@ async def _convert_document(
             try:
                 from ..services.mineru.converter import convert
 
-                result = convert(
+                # 2026-11 审计 01-M8：转换挪进线程 + 轮询进度回调。
+                # ① 旧写法在事件循环上同步阻塞（convert 内部虽有自己的工作线程，
+                #   但 join 发生在循环线程上）——云端轮询的几分钟里整个循环冻结，
+                #   task_runs 心跳停更，900s 误杀窗口由此而来；
+                # ② convert() 是纯 I/O（requests + 子进程 + join），线程化安全；
+                # ③ 回调从工作线程经 call_soon_threadsafe 调度回任务循环上报。
+                loop = asyncio.get_running_loop()
+
+                def _convert_progress_cb(progress: float, stage_msg: str) -> None:
+                    loop.call_soon_threadsafe(
+                        lambda p=progress, s=stage_msg: asyncio.ensure_future(_report_progress(task_id, p, s))
+                    )
+
+                result = await asyncio.to_thread(
+                    convert,
                     local_file,
                     backend=backend or settings.mineru_backend,
                     lang="ch",
@@ -167,6 +185,7 @@ async def _convert_document(
                     api_token=settings.mineru_api_token,
                     server_url=settings.mineru_server_url,
                     output_dir=convert_out_dir,
+                    progress_cb=_convert_progress_cb,
                 )
 
                 if result.success:
@@ -208,12 +227,19 @@ async def _convert_document(
                 # mineru 调用异常（如模块未安装、文件损坏等）
                 elapsed = time.monotonic() - start_time
                 logger.error(
-                    "Mineru 调用异常: note_id=%s, source_type=%s, elapsed=%.1fs", note_id, source_type, elapsed
+                    "Mineru 调用异常: note_id=%s, source_type=%s, elapsed=%.1fs",
+                    note_id,
+                    source_type,
+                    elapsed,
+                    exc_info=True,
                 )
                 await _update_note_status(
                     note_id,
                     NoteStatus.failed,
-                    error_message=f"Mineru 调用异常: {traceback.format_exc()}",
+                    # 完整堆栈只进日志（上面的 exc_info）；error_message 不再持久化
+                    # traceback——旧写法把本机路径与内部帧写库并经状态接口回显
+                    # （2026-11 审计 03-V4，违背 upload.py 已确立的「异常文本不回客户端」原则）
+                    error_message="MinerU 调用异常（详见服务端日志）",
                 )
                 return
 
@@ -228,11 +254,11 @@ async def _convert_document(
                 )
             except Exception:
                 elapsed = time.monotonic() - start_time
-                logger.error("Markdown 读取失败: note_id=%s, elapsed=%.1fs", note_id, elapsed)
+                logger.error("Markdown 读取失败: note_id=%s, elapsed=%.1fs", note_id, elapsed, exc_info=True)
                 await _update_note_status(
                     note_id,
                     NoteStatus.failed,
-                    error_message=f"Markdown 文件读取失败: {traceback.format_exc()}",
+                    error_message="Markdown 文件读取失败（详见服务端日志）",
                 )
                 return
 
@@ -241,7 +267,10 @@ async def _convert_document(
             try:
                 from ..services.asr import convert as asr_convert
 
-                result = asr_convert(
+                # D5（2026-11-22）：`convert` 变成 async —— 它的标点恢复/标题生成
+                # 两步改走 LLM 网关（记账/配额/缓存/归因/版本报表全拿到），
+                # 而网关是异步的。这里本来就是 `async def`，所以只是加一个 await。
+                result = await asr_convert(
                     local_file,
                     language=settings.asr_language or None,
                     use_cache=True,
@@ -281,11 +310,17 @@ async def _convert_document(
                     return
             except Exception:
                 elapsed = time.monotonic() - start_time
-                logger.error("ASR 转写异常: note_id=%s, source_type=%s, elapsed=%.1fs", note_id, source_type, elapsed)
+                logger.error(
+                    "ASR 转写异常: note_id=%s, source_type=%s, elapsed=%.1fs",
+                    note_id,
+                    source_type,
+                    elapsed,
+                    exc_info=True,
+                )
                 await _update_note_status(
                     note_id,
                     NoteStatus.failed,
-                    error_message=f"ASR 转写异常: {traceback.format_exc()}",
+                    error_message="ASR 转写异常（详见服务端日志）",
                 )
                 return
 
@@ -362,7 +397,19 @@ def convert_document_task(self, note_id: str, file_path: str, source_type: str, 
 
         try:
             _run_async(_convert_document(note_id, file_path, source_type, backend, task_id=task_id))
-            _mark_task_succeeded(self)
+            # 收尾口径（2026-11 审计 01-M3/06-M5）：内层失败只更新笔记状态后
+            # return（异常不外抛），外层此前无条件标成功 → task_runs 恒报成功、
+            # /ready 的失败数恒低估（MinerU 全挂的一天面板 failed=0）。
+            # 现在按笔记真实终态分流；查状态失败时按成功收尾（与「追踪失败
+            # 不阻断业务」的既有口径一致，宁可漏报也不误报失败）。
+            try:
+                final_status = _run_async(_get_note_status(note_id))
+            except Exception:
+                final_status = None
+            if final_status == NoteStatus.failed:
+                _mark_task_failed(self, "转换失败：笔记终态为 failed（详见笔记状态说明）")
+            else:
+                _mark_task_succeeded(self)
         except Exception as exc:
             logger.error("转换任务异常: note_id=%s, source_type=%s, error=%s", note_id, source_type, exc)
             # 转换失败，尝试重试

@@ -31,6 +31,15 @@ Chroma collection：
 
 因为落库时已确认全部向量为**单位向量**（实测 608/608 模长精确为 1.0），
 余弦相似度就是点积，不需要再除以模长。
+
+## 向量文本口径（2026-11 A3）
+
+chunk 向量由 `tasks/embedding_tasks.py` 生成，而"用哪段文本造向量"的唯一实现是
+`chunk_service.build_chunk_embedding_text`（受 `chunk_embedding_include_heading`
+控制，默认关）。本模块只读**已落库**的向量，不参与构造嵌入文本 —— 在这里写明，
+是为了挡住"检索侧再拼一份文本"这种分叉：历史上 `heading_path` **既没进向量也没进
+倒排**（审计 P0-4 第二层损失），问"设备概述"这类章节名时两条腿都搜不到，
+而现象只是"没命中"，没有任何报错。
 """
 
 from __future__ import annotations

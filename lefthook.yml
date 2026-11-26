@@ -55,6 +55,16 @@ pre-commit:
     secrets:
       run: gitleaks protect --staged --redact
 
+    # C10（2026-11-20）：semgrep SAST——只在改了 .py 文件时才跑（含暂存区）。
+    # 暂 continue-on-error（piped: false）跑两周观察误报，确认后可去掉。
+    # 依赖：D:\conda\envs\mineru_env\Scripts\semgrep.exe（已装 1.186.0）。
+    # 基线：4 条规则 / 180 文件 / 0 findings（9 处已知安全场景已标 # nosemgrep）。
+    sast:
+      glob: "*.py"
+      root: "backend/"
+      piped: false
+      run: D:/conda/envs/mineru_env/Scripts/semgrep.exe --config ../.semgrep.yml app --quiet
+
 pre-push:
   # 【当前未启用】2026-11-07 决策：只装 pre-commit。
   # 理由：后端 1760 个用例全量约 32 分钟（实测），不可能进钩子；

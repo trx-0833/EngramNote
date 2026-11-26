@@ -84,7 +84,9 @@ export function drawGraphNode(
     createFirstNode,
     createSecondNode,
     searchResultIds,
-    lowDetail,
+    // C5（2026-11-20）：lowDetail 不再参与绘制判据——
+    // 关掉默认发光后，小图与大图走同一条路径（只给枢纽/选中/悬停高成本装饰）。
+    // 保留在 NodeDrawState 类型里：useCanvasObjects 仍传它，删掉会破坏调用方签名。
     t,
   } = state;
 
@@ -118,11 +120,13 @@ export function drawGraphNode(
   /**
    * 本节点是否用得起高成本装饰（阴影 + 玻璃渐变）。
    *
-   * 大图时只有"值得突出"的节点保留：枢纽（度数高，本来就有外发光环）、
-   * 以及当前选中/悬停/待创建的少数几个。它们是**常数个**，
-   * 于是阴影成本从 1181 次/帧降到几十次/帧。
+   * C5（2026-11-20，主人拍板「关掉，完全不影响视觉体验」）：
+   * 此前的判据是 `!lowDetail || isHub || ...`——小图（≤300 节点）时
+   * **每个节点**都走 shadowBlur，帧渲染成本比关掉高 33%（消融实测）。
+   * 现改为**始终只给少数值得突出的节点**（枢纽/选中/悬停/待创建），
+   * 它们是常数个，与节点总数无关。普通节点用廉价光晕（观感几乎一致）。
    */
-  const richDetail = !lowDetail || isHub || isSelected || isHovered || isCreateTarget;
+  const richDetail = isHub || isSelected || isHovered || isCreateTarget;
 
   // 高关联度节点静态外发光环
   if (isHub) {

@@ -35,13 +35,13 @@
 
 ```powershell
 # 后端（Python 3.11.17）
-cd D:\engramnote\backend
-& D:\conda\envs\mineru_env\python.exe -m pytest -q                       # 全量，约 7.5 分钟
-& D:\conda\envs\mineru_env\python.exe -m pytest tests/test_user_settings.py tests/test_settings_api.py -q
-& D:\conda\envs\mineru_env\python.exe -m ruff check <changed files>
+cd <REPO>\backend
+& <PYTHON> -m pytest -q                       # 全量，约 7.5 分钟
+& <PYTHON> -m pytest tests/test_user_settings.py tests/test_settings_api.py -q
+& <PYTHON> -m ruff check <changed files>
 
 # 前端
-cd D:\engramnote\frontend
+cd <REPO>\frontend
 npm.cmd test                                                           # 全量
 npm.cmd test -- src/pages/Settings.test.tsx                            # 单项
 npx.cmd tsc --noEmit
@@ -220,9 +220,9 @@ N1 + N2（同一迁移面，先定方案、等确认）
 ### A1 先启动补列、再迁移（复现 N1）
 
 ```python
-# python A1.py  （需 sys.path 指向 D:\engramnote\backend）
+# python A1.py  （需 sys.path 指向 <REPO>\backend）
 import os, sqlite3, tempfile, sys
-sys.path.insert(0, r"D:\engramnote\backend")
+sys.path.insert(0, r"<REPO>\backend")
 from alembic.config import Config
 from alembic import command
 
@@ -258,8 +258,8 @@ ALTER TABLE user_settings ADD COLUMN clean_normalize_heading_levels BOOLEAN DEFA
 """)
 con.commit(); con.close()
 
-cfg = Config(r"D:\engramnote\backend\alembic.ini")
-cfg.set_main_option("script_location", r"D:\engramnote\backend\alembic")
+cfg = Config(r"<REPO>\backend\alembic.ini")
+cfg.set_main_option("script_location", r"<REPO>\backend\alembic")
 cfg.set_main_option("sqlalchemy.url", f"sqlite:///{tmp}")
 try:
     command.upgrade(cfg, "head")
@@ -276,7 +276,7 @@ except Exception as exc:  # 期望走到这里
 ```python
 # python A2.py
 import os, sqlite3, tempfile, sys
-sys.path.insert(0, r"D:\engramnote\backend")
+sys.path.insert(0, r"<REPO>\backend")
 from alembic.config import Config
 from alembic import command
 
@@ -308,8 +308,8 @@ INSERT INTO alembic_version (version_num) VALUES ('014_user_settings');
 """)
 con.commit(); con.close()
 
-cfg = Config(r"D:\engramnote\backend\alembic.ini")
-cfg.set_main_option("script_location", r"D:\engramnote\backend\alembic")
+cfg = Config(r"<REPO>\backend\alembic.ini")
+cfg.set_main_option("script_location", r"<REPO>\backend\alembic")
 cfg.set_main_option("sqlalchemy.url", f"sqlite:///{tmp}")
 command.upgrade(cfg, "head")
 

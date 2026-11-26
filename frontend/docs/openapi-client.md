@@ -921,9 +921,9 @@ FastAPI 于是生成 `anyOf: [LogoutRequest, null]` 且 `required: false`。
 
 ```powershell
 & C:\Users\admin\anaconda3\envs\mineru_env\python.exe backend\scripts\dump_openapi.py
-# [ OK ] 已写入 D:\engramnote\backend\openapi.json (392545 字节) | paths=102 operations=118 schemas=181 sha256=c3adfe8be0a8
+# [ OK ] 已写入 <REPO>\backend\openapi.json (392545 字节) | paths=102 operations=118 schemas=181 sha256=c3adfe8be0a8
 & C:\Users\admin\anaconda3\envs\mineru_env\python.exe backend\scripts\dump_openapi.py --check
-# [ OK ] D:\engramnote\backend\openapi.json 与当前代码一致 | paths=102 operations=118 schemas=181 sha256=c3adfe8be0a8
+# [ OK ] <REPO>\backend\openapi.json 与当前代码一致 | paths=102 operations=118 schemas=181 sha256=c3adfe8be0a8
 ```
 
 |                   | 修前           | 修后                   |
@@ -1166,9 +1166,9 @@ backend/tests/test_openapi_response_contract.py 【新】14 条守卫
 
 ```powershell
 & C:\Users\admin\anaconda3\envs\mineru_env\python.exe backend\scripts\dump_openapi.py
-# [ OK ] 已写入 D:\engramnote\backend\openapi.json (397598 字节) | paths=103 operations=119 schemas=184 sha256=9a633977af6e
+# [ OK ] 已写入 <REPO>\backend\openapi.json (397598 字节) | paths=103 operations=119 schemas=184 sha256=9a633977af6e
 & C:\Users\admin\anaconda3\envs\mineru_env\python.exe backend\scripts\dump_openapi.py --check
-# [ OK ] D:\engramnote\backend\openapi.json 与当前代码一致 | paths=103 operations=119 schemas=184 sha256=9a633977af6e
+# [ OK ] <REPO>\backend\openapi.json 与当前代码一致 | paths=103 operations=119 schemas=184 sha256=9a633977af6e
 npm.cmd --prefix frontend run gen:api
 # ✨ openapi-typescript 7.13.0 → src/api/generated/schema.ts（+117 行，prettier 已格式化）
 ```

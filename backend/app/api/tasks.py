@@ -10,6 +10,7 @@
 
 设计决策：
 - 归属校验：任务记录带 user_id，查询时校验当前用户，防止用 task_id 探测他人任务
+  （归属列为空的历史行一律拒绝，见 _require_owner；存量由 backfill 脚本回填）
 - 取消是**尽力而为**：文件 broker 不支持可靠强杀，这里只把记录置为
   cancelled 让 UI 停止转圈，任务自身在下一个阶段边界检查到后主动退出
   （见 task_run_service.request_cancel 的说明）。接口如实返回这一点，
@@ -38,6 +39,7 @@ router = APIRouter()
 
 class TaskRunResponse(BaseModel):
     """任务运行状态响应"""
+
     task_id: str = Field(description="Celery 任务 ID")
     task_name: str = Field(description="任务全名")
     note_id: Optional[str] = Field(default=None, description="关联笔记 ID")
@@ -69,10 +71,7 @@ class TaskRunResponse(BaseModel):
             attempt=run.attempt,
             max_attempts=run.max_attempts,
             error=run.error,
-            retryable=(
-                run.status.value in ("failed", "stale")
-                and run.attempt < run.max_attempts
-            ),
+            retryable=(run.status.value in ("failed", "stale") and run.attempt < run.max_attempts),
             heartbeat_at=run.heartbeat_at,
             started_at=run.started_at,
             finished_at=run.finished_at,
@@ -81,30 +80,35 @@ class TaskRunResponse(BaseModel):
 
 class TaskRunListResponse(BaseModel):
     """任务列表响应"""
+
     items: List[TaskRunResponse]
     total: int
 
 
 class CancelResponse(BaseModel):
     """取消响应"""
+
     task_id: str
     status: str = Field(description="取消后的状态")
     terminated: bool = Field(
-        description=(
-            "是否已在服务端强制终止。文件 broker 下通常为 false —— "
-            "任务会在下一个阶段边界自行退出"
-        )
+        description=("是否已在服务端强制终止。文件 broker 下通常为 false —— 任务会在下一个阶段边界自行退出")
     )
     detail: str
 
 
 def _require_owner(run: Optional[TaskRun], user: User) -> TaskRun:
-    """校验任务归属；不存在或不属于当前用户时一律 404（不泄露存在性）
+    """校验任务归属；不存在、不属于当前用户、或归属列为空（历史行未回填）
+    时一律 404（不泄露存在性）
+
+    2026-11 审计 01-B1 修复：此前判据是 `user_id is not None and ...`，
+    而生产链路从不写 user_id（恒 NULL），校验形同虚设 —— 任何登录用户
+    都能读/取消他人任务。现在归属列为空一律拒绝；存量行由
+    backend/scripts/backfill_task_run_user_id.py 回填。
 
     Raises:
         AppError: 任务不存在或不属于当前用户（TASK_NOT_FOUND → 404）
     """
-    if run is None or (run.user_id is not None and run.user_id != user.id):
+    if run is None or run.user_id != user.id:
         raise AppError(TASK_NOT_FOUND, "任务不存在", status.HTTP_404_NOT_FOUND)
     return run
 
@@ -133,7 +137,9 @@ async def list_note_tasks(
     """
     limit = max(1, min(limit, 100))
     runs = await task_run_service.list_task_runs_for_note(db, note_id, limit)
-    owned = [r for r in runs if r.user_id is None or r.user_id == current_user.id]
+    # 归属为空的历史行一律不放行（2026-11 审计 01-B1）：在
+    # backfill_task_run_user_id.py 回填之前，旧行对所有人不可见
+    owned = [r for r in runs if r.user_id == current_user.id]
     return TaskRunListResponse(
         items=[TaskRunResponse.from_model(r) for r in owned],
         total=len(owned),
@@ -163,8 +169,5 @@ async def cancel_task(
         status=(updated.status.value if updated else run.status.value),
         # 文件 broker 无法可靠强杀执行中的任务，如实告知
         terminated=False,
-        detail=(
-            "已标记为取消。文件系统 broker 无法强制终止执行中的任务，"
-            "任务会在下一个阶段边界自行退出。"
-        ),
+        detail=("已标记为取消。文件系统 broker 无法强制终止执行中的任务，任务会在下一个阶段边界自行退出。"),
     )

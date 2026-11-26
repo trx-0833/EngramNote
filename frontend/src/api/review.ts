@@ -1,6 +1,7 @@
 /**
  * @file 复习调度 API
- * @description 到期题目、提交答案、复习统计与历史、快速复习、复习提醒。
+ * @description 到期题目、提交答案、复习统计、快速复习、复习提醒。
+ * （2026-11-19 C1：复习历史 wrapper 已随孤儿端点删除，档案见 docs/orphan-endpoints-archive.md）
  */
 import { request } from './client';
 import { buildQuery } from './query';
@@ -20,8 +21,8 @@ export type DueQuiz = Schema<'DueQuizResponse'>;
 /** 到期题目列表响应（生成自 `DueQuizListResponse`） */
 export type DueQuizListResponse = Schema<'DueQuizListResponse'>;
 
-/** 调度结果（生成自 `SM2Info`；字段名 `sm2` 是历史遗留，阶段 3.6 之后默认由 FSRS-5 产生） */
-export type SM2Info = Schema<'SM2Info'>;
+/** 调度结果（生成自 `SchedulerInfo`；字段名 `sm2` 是历史遗留，阶段 3.6 之后默认由 FSRS-5 产生。类名已于 2026-11-19 C2 从 `SM2Info` 更正） */
+export type SchedulerInfo = Schema<'SchedulerInfo'>;
 
 /**
  * 判分方式：choice/fill_blank 为可靠的自动判分，self_rating 为用户自评
@@ -69,12 +70,6 @@ export type SubmitAnswerPayload = BodyWithDefaults<
 
 /** 复习统计（生成自 `ReviewStatsResponse`） */
 export type ReviewStats = Schema<'ReviewStatsResponse'>;
-
-/** 复习历史条目（生成自 `ReviewHistoryItem`） */
-export type ReviewHistoryItem = Schema<'ReviewHistoryItem'>;
-
-/** 复习历史响应（生成自 `ReviewHistoryResponse`） */
-export type ReviewHistoryResponse = Schema<'ReviewHistoryResponse'>;
 
 /** 快速复习题目（复用 DueQuiz 类型） */
 export type QuickQuiz = DueQuiz;
@@ -139,15 +134,6 @@ export async function submitAnswer(
  */
 export async function getReviewStats(): Promise<ReviewStats> {
   return request<ReviewStats>('/review/stats');
-}
-
-/**
- * 获取复习历史
- */
-export async function getReviewHistory(page = 1, pageSize = 20): Promise<ReviewHistoryResponse> {
-  // 查询参数由契约派生（阶段 5.1 / S3b）
-  const query: QueryOf<'/review/history', 'get'> = { page, page_size: pageSize };
-  return request<ReviewHistoryResponse>(`/review/history${buildQuery(query)}`);
 }
 
 /**

@@ -36,13 +36,12 @@ class NoteMaterialLink(BaseModel):
         created_at: 创建时间（继承自 BaseModel）
         updated_at: 更新时间（继承自 BaseModel）
     """
+
     __tablename__ = "note_material_links"
-    __table_args__ = (
-        UniqueConstraint("personal_note_id", "material_note_id", name="uq_note_material_link"),
-    )
+    __table_args__ = (UniqueConstraint("personal_note_id", "material_note_id", name="uq_note_material_link"),)
 
     # 所属用户，建立索引加速按用户查询
-    user_id: Mapped[str] = mapped_column(String, ForeignKey("users.id"), nullable=False, index=True)
+    user_id: Mapped[str] = mapped_column(String, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
     # 用户笔记 ID，外键关联 notes 表；物理删除笔记时置 NULL（悬挂引用），双链记录保留
     personal_note_id: Mapped[Optional[str]] = mapped_column(
         String, ForeignKey("notes.id", ondelete="SET NULL"), nullable=True, index=True

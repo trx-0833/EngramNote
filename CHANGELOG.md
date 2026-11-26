@@ -19,6 +19,42 @@
 
 ## [Unreleased]
 
+### Added（2026-11-19 审计修复批）
+
+来源：六视角全量审计（产品/严厉/安全/性能/前端/后端）→ 项目主人逐项批准执行；
+逐项证据与状态台账见 `docs/audit-2026-11-action-plan.md`。
+
+- **备份状态 UI + 立即备份**：`GET /api/settings/backup-status`、`POST /api/settings/backup-now`（优先派发既有 Celery 备份任务，broker 不可达直连回退，60s 冷却）——备份引擎 9 分 UI 0 分的缺口补上。
+- **全数据导出**：`GET /api/settings/export-all`（流式 ZIP：8 实体 JSONL + manifest；向量列不导出、复习记录全量含 `predicted_retention`）——学习历史自此有出口。
+- 导航收口：`/review` 进侧边栏一级导航，撤 `/daily` 空壳页（审计 02：旗舰闭环不进导航 / 空壳页占学习组第一位）。
+- `task_runs` 存量归属回填脚本 `backend/scripts/backfill_task_run_user_id.py`（干跑/`--apply` 先快照）。
+
+### Fixed（2026-11-19 审计修复批）
+
+- **任务归属（Blocker，01-B1）**：`begin_task_run` 从不写 `user_id` → `task_runs.user_id` 恒 NULL、归属校验形同虚设（注释谎称防护已存在、测试手工种数据恒绿）。接线 + 归属为空一律 404 + 真实 dispatch 路径回归用例 + 存量回填。
+- **软删除失效（Blocker，01-B2）**：任务入口按字面文案「用户手动删除」判删除、从未命中回收站——改看 `trashed_at`（pipeline-mechanism-plan #40 拍板项）；重跑理解的裸 `dispatch` 补投递兜底（`learning_failed` + 503 如实报错）。
+- **单写者守卫 CLI 漏洞（Blocker，06）**：`uvicorn app.main:app --workers 4` 不设环境变量、守卫静默放行——补 CLI 参数解析（`--workers/-w/--workers=N`）。
+- **限流按用户计数从未生效（06-M2）**：中间件注册次序使 `RateLimit` 在 `RequestContext` 之外——换序，同 NAT 用户不再共享 IP 桶，429 带 `request_id`。
+- **review_states 孤儿（01-M2）**：purge/重跑从不清理、due 计数不 join 过滤 → 「到期总数只增不减」。三链路补删 + `count_due_cards` 与到期列表同口径；收尾释放按阶段写专属失败态（`learning→learning_failed`——比审计描述更深一层的真 bug，由新回归用例当场暴露）。
+- **任务假成功（01-M3/06-M5）**：三阶段任务内层失败只 return、外层无条件标成功 → `/ready` 失败数恒低估。收尾按笔记真实终态分流。
+- **traceback 落库回显（03-V4）**：convert 三处 `error_message` 持久化完整堆栈并经状态接口回显——改固定诊断句 + `exc_info` 进日志。
+- **cancelled 永久卡死（01-M4）**：收尾扫描纳入 cancelled 行（pipeline-mechanism-plan #32 最小修法）。
+- **扫描导入绕闸（03-V1）**：`POST /projects/{id}/scan` 手动投放可绕过统一上传闸门——逐文件过 `validate_staged_file` + 配额 + 笔记数（批量语义：单文件被拒记录原因不中断）。
+- **purge 误删他笔记复习记录（01-M5）**：按 `card_id` 无差别删 → 跨笔记行置空保留，与重跑路径语义对齐。
+- **goal 达成判定量纲（01-M7）**：百分比 progress 与掌握度 target 混比，`target=80` 时达标线实为 64——改 `avg_mastery >= target`；两处自建引擎并轨（06-M6：Beat 路径走共享工厂带 PRAGMA，按需路径直用请求会话）。
+- **清洗向量算两遍留零遍（04-U05/W01）**：清洗已编码却丢弃、等 Beat 每 30 分钟重编——顺手按内容寻址落库（空窗 30min→0）；`encode_text` 改真批量 forward（04-R02）。
+- **拖向量的查询（04-U02/U03）**：`get_user_chunks`（BM25 不需要向量，实测慢 3.1×）与卡片列表（BLOB 读出来即扔，慢 3.5×）改显式业务列。
+- **TodayLearn 静默失败（05-M5）**：四连 `.catch(()=>null)` 使全挂时渲染空壳无提示——全失败可见报错、部分失败沿用数据；补本页首批单测。
+- **SSE 错误路径分叉（05-M3）**：选段提问手抄错误解析、抛普通 Error、401 硬编码中文——并入 client.ts 统一通道；删 `streamAnswer` 死代码（裸 fetch 绕过认证层，05-M4）。
+- `_hash_to_text_registry` 有界化（04-R03）；SMTP 30s 超时（06-m21）；`start.sh` 补 `--pool=solo -c 1`（04/01/06 三方一致）。
+
+### Security（2026-11-19 审计修复批）
+
+- **Pillow 12.3.0 → 13.0.0**（03-V2：41 条公告、直接解码上传图片；内联冒烟 PNG→PDF 通过、pip-audit 中 pillow 清零）。已知噪音：gradio（mineru 传递依赖、本应用不 import）的 `pillow<13` pin 冲突，不影响运行面。
+- **dompurify → 3.4.18**（03-V3：semver 修复 critical 绕过公告；`sanitize.ts` 补「勿引入 SAFE_FOR_TEMPLATES / IN_PLACE / xhtml PARSER_MEDIA_TYPE」警示注释）。
+- **alembic 退役**（01-M1/06-M3，主人批准）：`create_all + _migrate_sqlite` 为唯一 schema 权威；`alembic.ini` PostgreSQL 残值清除（⚠️ ini 必须保持 ASCII——alembic 以系统 locale 读配置，中文注释在 GBK 机器上炸 `history`）。
+- 死旋钮治理：三个 reminder 死配置与四个 mineru 双源 Settings 字段标注「改了不发生任何事」（01-m1/m2）。
+
 ### Added
 
 - `CONTRIBUTING.md`：把 CI 的门禁命令、测试环境变量与契约流程写成一份可执行的贡献指南。

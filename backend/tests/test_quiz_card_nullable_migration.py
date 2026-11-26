@@ -102,9 +102,7 @@ def _make_sample(dst: Path) -> None:
 
 def _table_names(con: sqlite3.Connection) -> set[str]:
     return {
-        r[0]
-        for r in con.execute("SELECT name FROM sqlite_master WHERE type='table'")
-        if not r[0].startswith("sqlite_")
+        r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type='table'") if not r[0].startswith("sqlite_")
     }
 
 
@@ -123,9 +121,7 @@ def _snapshot(db: Path) -> dict:
             "tables": _table_names(con),
             "fks": _fk_map(con),
             "rows": con.execute("SELECT count(*) FROM quiz_items").fetchone()[0],
-            "card_notnull": {
-                r[1]: r[3] for r in con.execute("PRAGMA table_info(quiz_items)")
-            }["card_id"],
+            "card_notnull": {r[1]: r[3] for r in con.execute("PRAGMA table_info(quiz_items)")}["card_id"],
             "columns": {r[1] for r in con.execute("PRAGMA table_info(quiz_items)")},
             "indexes": {
                 r[0]
@@ -135,9 +131,7 @@ def _snapshot(db: Path) -> dict:
                 )
             },
             # 数据内容也要在（不只行数 —— 拷错列时行数是对的）
-            "questions": sorted(
-                r[0] for r in con.execute("SELECT question FROM quiz_items")
-            ),
+            "questions": sorted(r[0] for r in con.execute("SELECT question FROM quiz_items")),
         }
     finally:
         con.close()
@@ -167,16 +161,13 @@ def test_rebuild_makes_card_id_nullable_without_damage():
         assert after["rows"] == before["rows"], "行数变了 —— 数据没拷过去或拷重了"
         assert after["questions"] == before["questions"], "题目内容变了（拷错列？）"
         assert after["columns"] == before["columns"], (
-            f"列集合变了：多了 {after['columns'] - before['columns']}，"
-            f"少了 {before['columns'] - after['columns']}"
+            f"列集合变了：多了 {after['columns'] - before['columns']}，少了 {before['columns'] - after['columns']}"
         )
         assert after["tables"] == before["tables"], (
-            f"表清单变了：多了 {after['tables'] - before['tables']}，"
-            f"少了 {before['tables'] - after['tables']}"
+            f"表清单变了：多了 {after['tables'] - before['tables']}，少了 {before['tables'] - after['tables']}"
         )
         assert after["indexes"] == before["indexes"], (
-            f"索引集合变了：多了 {after['indexes'] - before['indexes']}，"
-            f"少了 {before['indexes'] - after['indexes']}"
+            f"索引集合变了：多了 {after['indexes'] - before['indexes']}，少了 {before['indexes'] - after['indexes']}"
         )
         changed = {
             k: (before["fks"].get(k), after["fks"].get(k))
@@ -223,3 +214,175 @@ def test_script_refuses_non_copy_dir():
         _make_sample(target)
         with pytest.raises(SystemExit):
             mod.migrate(target)
+
+
+# ============================================================
+# 4 · 迁移双路径等价（2026-11 审计乙 P1-6）
+# ============================================================
+#
+# ## 这一组测什么
+#
+# schema 有**两条路**，而它们此前并不等价：
+#
+#   全新库  ── `create_all` 按 ORM 建表（新机器 / 开发库 / 每个测试库）
+#   老库    ── `_migrate_sqlite` 用 `ALTER TABLE ... DEFAULT 0` 补列（真库）
+#
+# `quiz_items.is_shadow` 的两种建法在**列默认值**上分叉：老库
+# `BOOLEAN NOT NULL DEFAULT 0`，全新库 `BOOLEAN NOT NULL`（没有默认）——
+# 因为 ORM 侧原来只有 Python 的 `default=False`。审计实测的后果：
+#
+#   老库: INSERT INTO quiz_items(... 不写 is_shadow ...) → 成功，填 0
+#   新库: 同一条 INSERT                                   → IntegrityError
+#
+# ORM 正常路径会显式带上该列，所以应用不炸；炸的是裸 SQL / `INSERT … SELECT` /
+# 行拷贝 —— **开发库炸、生产库不炸**，最难查的一类偏差。
+# `llm_calls.cached`（上一批的列）是同一个毛病，本组一并用同一把尺子量。
+#
+# ## 做法（与审计的离线实验同构）
+#
+# 两个**临时目录**里的库，跑同一个 `Base.metadata.create_all`：
+#   - `fresh.db` 就停在 create_all 这一步；
+#   - `old.db` 再把本批的列 `DROP COLUMN` 掉，然后跑**生产启动路径的同一个**
+#     `database._migrate_sqlite` 把列补回来（= 真库当年经历的那次 ALTER）。
+# 然后逐列比 `PRAGMA table_info` 的 `(type, notnull, dflt_value)`，最后各做一次
+# **裸 INSERT**（绕过 ORM）。断言的是"两条路等价"，而不是"某条路能跑"。
+
+#: 本批（A2 `qa_turns.citation_audit` / A4 `prompt_version` / B1 `is_shadow`+`content_hash` /
+#: C2 `clean_rules_version`）新增的 7 列，外加上一批同病的 `llm_calls.cached`。
+MIGRATED_COLUMNS: dict[str, list[str]] = {
+    "llm_calls": ["prompt_version", "cached"],
+    "llm_cache": ["scene", "prompt_version"],
+    "quiz_items": ["is_shadow", "content_hash"],
+    "note_versions": ["clean_rules_version"],
+    "qa_turns": ["citation_audit"],
+}
+
+#: 已知有"列默认值"的列（`NOT NULL DEFAULT 0`）。其余补列都可空、无默认。
+EXPECTED_SERVER_DEFAULTS = {
+    ("quiz_items", "is_shadow"): "0",
+    ("llm_calls", "cached"): "0",
+}
+
+
+def _db_url(path: Path) -> str:
+    return f"sqlite+aiosqlite:///{path.as_posix()}"
+
+
+async def _build_old_schema(path: Path, *, then_migrate: bool) -> None:
+    """建库：`create_all` 建全量 schema，可选地"退回本批之前"再跑补列迁移"""
+    from sqlalchemy import text
+    from sqlalchemy.ext.asyncio import create_async_engine
+
+    import app.models  # noqa: F401 — 注册全部表定义（Base.metadata 只含已导入的模型）
+    from app.database import Base, _migrate_sqlite
+
+    def _drop_batch_columns(sync_conn) -> None:
+        for table, columns in MIGRATED_COLUMNS.items():
+            for column in columns:
+                sync_conn.execute(text(f'ALTER TABLE {table} DROP COLUMN "{column}"'))
+
+    engine = create_async_engine(_db_url(path))
+    try:
+        async with engine.begin() as conn:
+            await conn.run_sync(Base.metadata.create_all)
+            if then_migrate:
+                await conn.run_sync(_drop_batch_columns)
+                # ⚠️ 生产启动路径用的是同一个函数（`init_db()` → `_migrate_sqlite`）。
+                # 自己另写一份 ALTER 就等于测"我的副本"而不是"会跑的那份代码"。
+                await _migrate_sqlite(conn)
+    finally:
+        await engine.dispose()
+
+
+def _table_info(path: Path, table: str) -> dict[str, dict]:
+    """`{列名: {"type", "notnull", "dflt"}}` —— 与 `PRAGMA table_info` 一一对应"""
+    con = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+    try:
+        return {
+            row[1]: {"type": row[2], "notnull": int(row[3]), "dflt": row[4]}
+            for row in con.execute(f'PRAGMA table_info("{table}")')
+        }
+    finally:
+        con.close()
+
+
+def _make_two_dbs(tmp: str) -> tuple[Path, Path]:
+    import asyncio
+
+    fresh = Path(tmp) / "fresh.db"
+    old = Path(tmp) / "old.db"
+    asyncio.run(_build_old_schema(fresh, then_migrate=False))
+    asyncio.run(_build_old_schema(old, then_migrate=True))
+    return fresh, old
+
+
+def _bare_insert(path: Path) -> tuple[int, int]:
+    """绕过 ORM 的裸 INSERT（**故意不写**那两列的默认值），返回落库后的值"""
+    con = sqlite3.connect(str(path))
+    try:
+        con.execute(
+            "INSERT INTO quiz_items "
+            "(id, user_id, question, answer, question_type, difficulty, "
+            " interval, repetition, easiness_factor, review_count) "
+            "VALUES ('q1', 'u1', '题干', '答案', 'choice', 'medium', 1, 0, 2.5, 0)"
+        )
+        con.execute("INSERT INTO llm_calls (id, success) VALUES ('c1', 1)")
+        con.commit()
+        is_shadow = con.execute("SELECT is_shadow FROM quiz_items WHERE id = 'q1'").fetchone()[0]
+        cached = con.execute("SELECT cached FROM llm_calls WHERE id = 'c1'").fetchone()[0]
+        return int(is_shadow), int(cached)
+    finally:
+        con.close()
+
+
+def test_alter_path_and_create_all_agree_column_by_column():
+    """★ 两条路建出来的这几张表必须**逐列**等价
+
+    反空转：先断言"确实把列 DROP 掉了"（否则老库就是全新库，比了个寂寞），
+    再逐列比 `(type, notnull, dflt_value)`。
+    """
+    with tempfile.TemporaryDirectory() as tmp:
+        fresh, old = _make_two_dbs(tmp)
+
+        for table, batch_columns in MIGRATED_COLUMNS.items():
+            fresh_cols = _table_info(fresh, table)
+            old_cols = _table_info(old, table)
+
+            # 前置：两边的列集合都齐（老库那几列确实是被迁移**补回来**的）
+            for column in batch_columns:
+                assert column in fresh_cols, f"{table}.{column} 在全新库里都没有 —— 样本有问题"
+                assert column in old_cols, f"{table}.{column} 没被 `_migrate_sqlite` 补回来 —— 迁移漏了"
+            assert set(fresh_cols) == set(old_cols), (
+                f"{table} 列集合不等价：只在全新库 {sorted(set(fresh_cols) - set(old_cols))}，"
+                f"只在迁移后 {sorted(set(old_cols) - set(fresh_cols))}"
+            )
+
+            diff = {name: (fresh_cols[name], old_cols[name]) for name in old_cols if fresh_cols[name] != old_cols[name]}
+            assert not diff, (
+                f"{table} 两条路径不等价（全新库 vs ALTER 补列）：{diff}\n"
+                '  典型原因：ORM 缺 `server_default=text("0")` —— '
+                "`PRAGMA table_info` 的 dflt_value 在全新库为 None、在老库为 0，"
+                "于是不写该列的裸 INSERT 在开发库炸 IntegrityError、在生产库成功。"
+            )
+
+            for (expected_table, column), expected in EXPECTED_SERVER_DEFAULTS.items():
+                if expected_table != table:
+                    continue
+                assert fresh_cols[column]["dflt"] == expected, f"{table}.{column} 全新库缺列默认 {expected}"
+                assert old_cols[column]["dflt"] == expected, f"{table}.{column} 迁移后列默认不是 {expected}"
+
+
+def test_bare_insert_omitting_defaulted_columns_works_on_both_paths():
+    """★ 不写 `is_shadow` / `cached` 的裸 INSERT 在两条路上都必须成功
+
+    这是 P1-6 的**用户可见形态**：同一句 SQL 在开发库炸、在生产库不炸。
+    迁移前后都要成立，且填进去的值必须是 0（"非影子" / "未命中缓存"）。
+    """
+    with tempfile.TemporaryDirectory() as tmp:
+        fresh, old = _make_two_dbs(tmp)
+
+        fresh_values = _bare_insert(fresh)
+        old_values = _bare_insert(old)
+
+        assert fresh_values == (0, 0), f"全新库裸 INSERT 落库值不对: {fresh_values}"
+        assert old_values == (0, 0), f"老库裸 INSERT 落库值不对: {old_values}"

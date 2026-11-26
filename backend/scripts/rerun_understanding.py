@@ -17,12 +17,33 @@ Playwright 当 `webServer` 用的监督器 —— 它起栈、被探活、然后
 所以脚本第一件事是解析 `--tmp` 下的 db 路径并**逐字比对真库路径**，
 相同即 `SystemExit`。**不提供 `--force`**：一个能被绕过的守卫等于没有守卫。
 
-## ⚠️ 三版不能同时存在 —— 必须逐版快照
+## ⚠️ 一张笔记会同时存在**多版**题目（B1 之后）—— 必须逐版快照
 
-`start` 会删掉上一篇的产物，所以 v2 会把 v1 的题目删掉。
-"三版对照"因此**不能靠事后查库**，必须在每版跑完后**立刻快照**：
-把该笔记的 `quiz_items`（题型/难度/prompt_version）与卡片数落盘到 JSON，
-再跑下一版。快照是这份对照实验的**原始数据**，丢了就得重花额度。
+改造前（至 2026-11-21）`start` 会先删旧题，所以"跑完 v2，库里只有 v2"。
+B1 影子机制（`services/shadow_promotion.py:534-713`）之后**旧题不再预删**：
+v2 的题转正时只删"内容不再产出"的 stale 旧题，**同内容的旧题被复用保留**。
+于是同一篇笔记的 `quiz_items` 会同时含 v1/v2/v3 多版行。
+
+⇒ "三版对照"仍然必须**每版跑完立刻快照**，但快照的**口径变了**：
+分布只能按 `prompt_version == 本版` 且 `is_shadow = 0` 的行统计（`snapshot_note`），
+否则第二版开始 `by_type` / `by_difficulty` 就是在混合多版 —— 结论会反过来。
+
+## 完成判据（B1 之后重写，F-B1-3）
+
+**改前**（`wait_for_questions` 第一版）：`count(quiz_items WHERE note_id=?)`
+"连续两次相同且 > 0" 即判完成。它的 docstring 自己写明前提是 **`start` 会先删旧题**。
+B1 之后旧题不删 ⇒ 计数**开局就 > 0** ⇒ 脚本立刻判"完成"，
+然后拿**旧题**（上一版提示词的产物）去做分布比较 —— 版本对比作废，且看不出来。
+
+**改后**（本版）：
+1. **影子必须清零**（`is_shadow=1` 的行 = 本轮还在写库，或上次被杀的残留）；
+2. 且"这一轮真的跑过"有证据：见过影子行 / 出现了本次触发的 `task_runs` 行 /
+   目标版本的正式题数比触发前涨了；
+3. 且 `task_runs` 的出题任务不是终态失败（`failed` / `cancelled` / `stale`）——
+   这一条把"等 300s 超时"换成"立刻知道失败"，失败清单才有意义。
+
+返回值也随之改口径：**目标版本已转正的题数**（不是全表计数）。
+判据的单元测试在 `tests/test_rerun_understanding.py`（含"旧判据会误判"的反证）。
 
 ## 用法
 
@@ -66,6 +87,14 @@ POLL_INTERVAL_S = 5
 RETRY_MAX = 5
 RETRY_BASE_S = 4.0
 
+#: 出题任务的 Celery 名字 —— `task_runs.task_name` 存的就是它
+#: （`tasks/common.py:224-230` 的 `ensure_task_run(task_id, celery_task.name, ...)`）
+QUIZ_TASK_NAME = "app.tasks.understand_tasks.generate_questions_task"
+#: `task_runs.status` 里"这一轮已经死了"的三个终态（`models/task_run.py:51-56`）。
+#: 出现它们时**不该**再等到超时：F-B1-4 之后失败会抛 `QuizGenerationIncomplete`，
+#: 任务行就是那条"失败了"的唯一留痕。
+TASK_DEAD_STATUSES = ("failed", "cancelled", "stale")
+
 
 def _log(msg: str) -> None:
     print(f"[rerun] {msg}", flush=True)
@@ -74,6 +103,7 @@ def _log(msg: str) -> None:
 # --------------------------------------------------------------------------
 # 守卫
 # --------------------------------------------------------------------------
+
 
 def resolve_copy_db(tmp_root: Path) -> Path:
     """解析副本 db 路径并**硬守卫**
@@ -122,6 +152,7 @@ def resolve_copy_db(tmp_root: Path) -> Path:
 # 隔离栈
 # --------------------------------------------------------------------------
 
+
 def port_open(port: int) -> bool:
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
         s.settimeout(0.5)
@@ -155,9 +186,7 @@ def start_stack(tmp_root: Path, python_exe: str) -> subprocess.Popen:
             out = (proc.stdout.read() if proc.stdout else b"").decode("utf-8", "replace")
             raise SystemExit(f"[rerun] 监督器提前退出（code={proc.returncode}）：\n{out[-2000:]}")
         try:
-            with urllib.request.urlopen(
-                f"http://127.0.0.1:{CONTROL_PORT}/health", timeout=2
-            ) as r:
+            with urllib.request.urlopen(f"http://127.0.0.1:{CONTROL_PORT}/health", timeout=2) as r:
                 if r.status == 200:
                     _log("隔离栈就绪（API + worker 都在）")
                     return proc
@@ -171,6 +200,7 @@ def start_stack(tmp_root: Path, python_exe: str) -> subprocess.Popen:
 # --------------------------------------------------------------------------
 # HTTP
 # --------------------------------------------------------------------------
+
 
 def api(method: str, path: str, token: str, body: Optional[dict] = None) -> Any:
     """调一次 API，带退避重试（限流/5xx）"""
@@ -213,21 +243,38 @@ def mint_token(user_id: str) -> str:
 # 快照
 # --------------------------------------------------------------------------
 
+
 def snapshot_note(db_path: Path, note_id: str, version: str) -> Dict[str, Any]:
     """直接从副本库里读这篇笔记的产物分布（只读连接）
 
-    ⚠️ **必须在跑下一版之前调用** —— `start` 会删掉这一版的产物。
+    ⚠️ **必须在跑下一版之前调用** —— 参考数据（尤其是 tokens）不等人。
+
+    ## 分布的口径是**本版**，不是全表（B1 之后必须这样，F-B1-3）
+
+    改前：`SELECT question_type, difficulty FROM quiz_items WHERE note_id=?`
+    —— 那时 `start` 先删旧题，全表 == 本版，口径没问题。
+
+    B1 之后旧题不删（同内容复用、内容变了才删），同一篇笔记会同时存在
+    v1/v2/v3 多版行。若仍按全表统计，第二版开始 `by_type` / `by_difficulty`
+    就是**多版混合**：看上去"题型没变"，实际是本版的题被旧版稀释了。
+
+    现在分三层返回，各回答一个问题：
+
+    | 键 | 口径 | 回答 |
+    |---|---|---|
+    | `quizzes_target` / `by_type` / `by_difficulty` | `prompt_version=本版 AND is_shadow=0` | **本版**产出了什么（对照实验要的就是它） |
+    | `quizzes` / `by_prompt_version` | `is_shadow=0`（全部正式题） | 库里现在还剩几版、旧题有没有被 stale 清理 |
+    | `shadows` | `is_shadow=1` | 有没有残留影子（> 0 说明本轮没跑干净，`tasks/understand_tasks.py` 入口下次会清） |
     """
     import sqlite3
 
     con = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
     try:
         c = con.cursor()
-        cards = c.execute(
-            "SELECT count(*) FROM knowledge_cards WHERE note_id=?", (note_id,)
-        ).fetchone()[0]
+        cards = c.execute("SELECT count(*) FROM knowledge_cards WHERE note_id=?", (note_id,)).fetchone()[0]
         rows = c.execute(
-            "SELECT question_type, difficulty, prompt_version FROM quiz_items WHERE note_id=?",
+            """SELECT question_type, difficulty, prompt_version, is_shadow
+               FROM quiz_items WHERE note_id=?""",
             (note_id,),
         ).fetchall()
         rels = c.execute(
@@ -236,15 +283,19 @@ def snapshot_note(db_path: Path, note_id: str, version: str) -> Dict[str, Any]:
                   OR r.card_id_2 IN (SELECT id FROM knowledge_cards WHERE note_id=?)""",
             (note_id, note_id),
         ).fetchone()[0]
+        promoted = [r for r in rows if not r[3]]
+        target = [r for r in promoted if r[2] == version]
         return {
             "note_id": note_id,
             "version": version,
             "cards": cards,
-            "quizzes": len(rows),
+            "quizzes": len(promoted),
+            "quizzes_target": len(target),
+            "shadows": len(rows) - len(promoted),
             "relations": rels,
-            "by_type": dict(Counter(r[0] for r in rows)),
-            "by_difficulty": dict(Counter(r[1] for r in rows)),
-            "by_prompt_version": dict(Counter(r[2] for r in rows)),
+            "by_type": dict(Counter(r[0] for r in target)),
+            "by_difficulty": dict(Counter(r[1] for r in target)),
+            "by_prompt_version": dict(Counter(str(r[2]) for r in promoted)),
         }
     finally:
         con.close()
@@ -284,23 +335,121 @@ def utc_now_iso() -> str:
     return _dt.datetime.now(_dt.timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
 
 
-def count_quizzes(db_path: Path, note_id: str) -> int:
-    """这篇笔记当前有几道题（用于等 Celery 出题任务落库）"""
+def count_quizzes(
+    db_path: Path,
+    note_id: str,
+    *,
+    prompt_version: Optional[str] = None,
+    shadow: Optional[bool] = None,
+) -> int:
+    """这篇笔记当前有几道题 —— 可按「是否影子」「提示词版本」过滤
+
+    ## 为什么要过滤（B1 之后的语义，F-B1-3）
+
+    三个口径回答三个不同的问题，混用就会得出相反结论：
+
+    | 口径 | 回答的问题 | 用它判"出题完成"会怎样 |
+    |---|---|---|
+    | 不过滤（改前的用法） | 这篇笔记一共有几道题 | **必错**：旧题还在库里 ⇒ 开局 > 0 ⇒ 立刻判完成 |
+    | `shadow=False` | 用户**看得见**几道题 | 只能判"有没有题"，判不了"这一版跑完了没有"（旧版也是非影子） |
+    | `shadow=False, prompt_version=<目标版>` | **这一版**转正了几道 | ✅ 只有转正那一刻才涨，是真正的完成信号 |
+
+    Args:
+        db_path: 副本数据库（只读打开）
+        note_id: 笔记 ID
+        prompt_version: 只数这一版（`None` = 不按版本过滤）
+        shadow: `True` 只数影子题 / `False` 只数正式题 / `None` 不区分
+    """
+    import sqlite3
+
+    sql = "SELECT count(*) FROM quiz_items WHERE note_id=?"
+    params: List[Any] = [note_id]
+    if shadow is not None:
+        sql += " AND is_shadow=?"
+        params.append(1 if shadow else 0)
+    if prompt_version is not None:
+        sql += " AND prompt_version=?"
+        params.append(prompt_version)
+
+    con = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
+    try:
+        return int(con.execute(sql, params).fetchone()[0])
+    finally:
+        con.close()
+
+
+def quiz_run_state(db_path: Path, note_id: str, prompt_version: str, since_iso: str) -> Dict[str, Any]:
+    """判"这一次出题跑完了没有"所需的全部事实（一次连接，只读）
+
+    改前的判据只需要一个数字（全表计数），所以 B1 一改语义就失效。
+    现在需要四件事，缺一件就会误判：
+
+    | 键 | 语义 | 缺了它会怎样 |
+    |---|---|---|
+    | `shadow` | 当前影子题数 | > 0 说明本轮仍在写库 ⇒ 快照会抓半份；上次被杀留下的残留也会卡住这里（先由 `tasks/understand_tasks.py` 入口清） |
+    | `promoted_target` | 已是正式题**且版本=目标版**的题数 | 这是唯一的"转正"信号：`promote_shadow_quizzes` 单事务提交，提交前恒为旧值 |
+    | `new_runs` | `since_iso` 之后新建的出题任务行状态 | 没有它就只能靠"等 300s 超时"发现失败（F-B1-4：现在失败会抛 `QuizGenerationIncomplete`） |
+    | `promoted_all` | 全部正式题数（含旧版） | **不参与判定**，只用于汇报"旧题还在不在"（B1 的可见后果） |
+
+    Args:
+        db_path: 副本数据库
+        note_id: 笔记 ID
+        prompt_version: 目标版本（`quiz_items.prompt_version` 的值，v4 是 `"6"`）
+        since_iso: 触发时刻（**UTC**，与 `task_runs.created_at` 同一时区）
+    """
     import sqlite3
 
     con = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
     try:
-        return con.execute(
-            "SELECT count(*) FROM quiz_items WHERE note_id=?", (note_id,)
-        ).fetchone()[0]
+        c = con.cursor()
+        shadow = int(
+            c.execute(
+                "SELECT count(*) FROM quiz_items WHERE note_id=? AND is_shadow=1",
+                (note_id,),
+            ).fetchone()[0]
+        )
+        promoted_target = int(
+            c.execute(
+                "SELECT count(*) FROM quiz_items WHERE note_id=? AND is_shadow=0 AND prompt_version=?",
+                (note_id, prompt_version),
+            ).fetchone()[0]
+        )
+        promoted_all = int(
+            c.execute(
+                "SELECT count(*) FROM quiz_items WHERE note_id=? AND is_shadow=0",
+                (note_id,),
+            ).fetchone()[0]
+        )
+        new_runs = [
+            r[0]
+            for r in c.execute(
+                """SELECT status FROM task_runs
+                   WHERE note_id=? AND task_name=? AND created_at >= ?
+                   ORDER BY created_at ASC""",
+                (note_id, QUIZ_TASK_NAME, since_iso),
+            ).fetchall()
+        ]
+        return {
+            "shadow": shadow,
+            "promoted_target": promoted_target,
+            "promoted_all": promoted_all,
+            "new_runs": new_runs,
+        }
     finally:
         con.close()
 
 
 def wait_for_questions(
-    db_path: Path, note_id: str, *, timeout_s: int = 300, interval_s: int = 3
-) -> int:
-    """等出题任务落库
+    db_path: Path,
+    note_id: str,
+    *,
+    prompt_version: str,
+    since_iso: str,
+    baseline_target: int = 0,
+    timeout_s: int = 300,
+    interval_s: int = 3,
+) -> Dict[str, Any]:
+    """等这一版出题**转正**落库（B1 语义，F-B1-3 的修复点）
 
     ## 为什么必须等 —— 第一版没等，快照全是 0 题
 
@@ -310,23 +459,66 @@ def wait_for_questions(
     第一版紧接着就查库 ⇒ 每次都记到 0 题 ⇒ **小样的全部意义（验证题型分布）
     直接落空**。
 
-    判据用"连续两次计数相同且 > 0"而不是"计数 > 0"：出题是分批写入的，
-    只判 > 0 会抓到**半份**结果，而题型分布正是要拿来做结论的东西。
+    ## 为什么"计数稳定"不再成立（改前 → 改后）
+
+    | | 改前 | 改后 |
+    |---|---|---|
+    | 判据 | `count(note_id)` 连续两次相同且 > 0 | `shadow == 0` **且**本轮有开始/结束的证据 **且**任务不是终态失败 |
+    | 前提 | `start` 先删旧题（`api/understanding.py:188`，B1 已移除） | 影子题转正（`shadow_promotion.promote_shadow_quizzes`） |
+    | B1 之后的表现 | 开局计数就是旧题的 356 ⇒ **立刻**判完成，拿旧题算分布 | 等到转正那一笔提交，拿**目标版本**的题算分布 |
+    | 失败发现 | 等满 300s 超时，然后当 0 题重试 | `task_runs` 一出现 `failed/cancelled/stale` 就返回（失败清单立刻可见） |
+
+    ## "本轮真的跑过"怎么证明（三条任一）
+
+    1. 轮询期间**见到过**影子行（`shadow > 0`）—— 分批写入时必然出现；
+    2. `since_iso` 之后出现了 `task_runs` 行 —— 走 Celery 时一定有（`common.py:224-230`）；
+    3. `promoted_target > baseline_target` —— 已在版本上的笔记重跑（内容全同）时，
+       只有这一条能证明跑过，因为转正前后数字相同。
+
+    Returns:
+        `{"promoted_target", "promoted_all", "shadow", "task_status", "started",
+          "done", "reason"}` —— `done=True` 表示"已转正且没有残留影子"，
+        调用方据此决定快照；`task_status` 为 `failed/cancelled/stale` 时
+        `done=False` 且 `reason` 写明（此时**不该**拿库里数字当本版结果）。
     """
     deadline = time.monotonic() + timeout_s
-    last = -1
+    baseline_target = max(baseline_target, 0)
+    last: Dict[str, Any] = {
+        "promoted_target": 0,
+        "promoted_all": 0,
+        "shadow": 0,
+        "task_status": None,
+        "started": False,
+        "done": False,
+        "reason": "未开始轮询",
+    }
     stable = 0
+    seen_shadow = False
+
     while time.monotonic() < deadline:
-        n = count_quizzes(db_path, note_id)
-        if n > 0 and n == last:
+        state = quiz_run_state(db_path, note_id, prompt_version, since_iso)
+        seen_shadow = seen_shadow or state["shadow"] > 0
+        runs = state["new_runs"]
+        task_status = runs[-1] if runs else None
+        started = seen_shadow or bool(runs) or state["promoted_target"] > baseline_target
+        last = {**state, "task_status": task_status, "started": started, "done": False, "reason": ""}
+
+        if task_status in TASK_DEAD_STATUSES and state["shadow"] == 0:
+            last["reason"] = f"出题任务终态 {task_status}（影子已清），本轮作废"
+            return last
+
+        if started and state["shadow"] == 0:
             stable += 1
             if stable >= 2:
-                return n
+                last["done"] = True
+                last["reason"] = "已转正且无残留影子"
+                return last
         else:
             stable = 0
-        last = n
         time.sleep(interval_s)
-    return max(last, 0)
+
+    last["reason"] = f"等待 {timeout_s}s 超时（shadow={last.get('shadow')}，started={last.get('started')}）"
+    return last
 
 
 def generate_questions_with_retry(
@@ -337,8 +529,8 @@ def generate_questions_with_retry(
     *,
     attempts: int = 4,
     wait_s: int = 300,
-) -> int:
-    """触发出题，并在产出 0 题时**重新入队**
+) -> Dict[str, Any]:
+    """触发出题，并在**这一版没转正出题**时重新入队
 
     ## 为什么需要这层重试 —— 实跑踩到
 
@@ -351,32 +543,50 @@ def generate_questions_with_retry(
     连测 30 次 DNS 是 30/30 成功 —— 说明是 worker 进程在负载下的瞬时解析失败，
     不是配置错误。
 
-    ⚠️ 没有这层重试的后果**不是「少几道题」**：`start` 已经删掉了旧题目
-    （`api/understanding.py:188`），所以 0 题意味着这篇笔记在这个版本下
-    **完全没有产物** —— 而对照实验正是要拿这些产物做分布比较。
-    第一版就是这么白等 900s 并记下 0 题的。
+    ## 重试的**判据**随 B1 改了（F-B1-3）
+
+    改前：`count(全部题目) > 0` 就算成功 —— B1 之后旧题还在，这条**恒成立**，
+    于是"这一版一道题都没出"会被当成成功，快照记下的是旧题的分布。
+    改后：判据是 `wait_for_questions` 的 `done`（影子清零 + 本轮有证据 +
+    任务不是终态失败）。失败时不是"0 道"，而是**有明确的 reason**。
+
+    另外：`start` 不再删旧题（B1），所以"这一版 0 题"**不再意味着这篇笔记没有产物**
+    —— 旧题与其复习记录都还在。这一点让重试更安全：最坏结果是"这一版没生效"，
+    而不是"旧产物没了"。
     """
-    n = 0
+    state: Dict[str, Any] = {}
     for attempt in range(1, attempts + 1):
+        # 每一轮都要重取两个基线：`since_iso` 判"这一轮有没有新任务行"，
+        # `baseline_target` 判"这一轮有没有把目标版本的题数推上去"
+        since_iso = utc_now_iso()
+        baseline_target = count_quizzes(db_path, note_id, prompt_version=version, shadow=False)
         api(
             "POST",
             f"/api/understanding/{note_id}/generate-questions?prompt_version={version}",
             token,
         )
-        n = wait_for_questions(db_path, note_id, timeout_s=wait_s)
-        if n > 0:
+        state = wait_for_questions(
+            db_path,
+            note_id,
+            prompt_version=version,
+            since_iso=since_iso,
+            baseline_target=baseline_target,
+            timeout_s=wait_s,
+        )
+        if state.get("done"):
             if attempt > 1:
-                _log(f"    出题在第 {attempt} 次尝试后成功：{n} 道")
-            return n
+                _log(f"    出题在第 {attempt} 次尝试后转正：{state['promoted_target']} 道（v{version}）")
+            return state
         if attempt < attempts:
-            _log(f"    ⚠ 出题为 0（第 {attempt}/{attempts} 次），重新入队…")
-    _log(f"    ✘ 出题 {attempts} 次尝试后仍为 0 道")
-    return n
+            _log(f"    ⚠ 本轮未转正（{state.get('reason')}），重新入队…")
+    _log(f"    ✘ 出题 {attempts} 次尝试后仍未转正（最后一次：{state.get('reason')}）")
+    return state
 
 
 # --------------------------------------------------------------------------
 # 主流程
 # --------------------------------------------------------------------------
+
 
 def pick_notes(
     db_path: Path,
@@ -460,14 +670,10 @@ def main() -> int:
         snap = json.loads(src.read_text(encoding="utf-8"))
         only_ids = [r["note_id"] for r in snap.get("runs", []) if r.get("note_id")]
         # 只保留成功的那些（失败轮不该进对照组）
-        only_ids = [
-            r["note_id"] for r in snap.get("runs", []) if r.get("note_id") and "error" not in r
-        ]
+        only_ids = [r["note_id"] for r in snap.get("runs", []) if r.get("note_id") and "error" not in r]
         _log(f"从 {src.name} 读到 {len(only_ids)} 篇（仅成功轮）")
 
-    notes = pick_notes(
-        db_path, args.owner, args.limit, args.min_cards, args.note_id, only_ids
-    )
+    notes = pick_notes(db_path, args.owner, args.limit, args.min_cards, args.note_id, only_ids)
     _log(f"要重跑 {len(notes)} 篇 × {len(versions)} 版 = {len(notes) * len(versions)} 轮")
     for n in notes:
         _log(f"  · {n['title'][:34]:36s} 卡片={n['cards']:4d} 状态={n['status']}")
@@ -518,17 +724,23 @@ def main() -> int:
                     if status not in ("archived", "cleaned"):
                         raise RuntimeError(f"理解未成功，终态 {status}")
 
-                    n_q = generate_questions_with_retry(
-                        db_path, note["id"], version, token
+                    state = generate_questions_with_retry(db_path, note["id"], version, token)
+                    _log(
+                        f"    出题转正：本版 {state.get('promoted_target', 0)} 道"
+                        f"（全库正式题 {state.get('promoted_all', 0)} 道）"
+                        f" reason={state.get('reason')}"
                     )
-                    _log(f"    出题落库：{n_q} 道")
+                    if not state.get("done"):
+                        raise RuntimeError(f"本版未转正：{state.get('reason')}")
                     snap = snapshot_note(db_path, note["id"], version)
                     snap["usage"] = usage_delta(db_path, started_iso)
                     snap["elapsed_s"] = round(time.monotonic() - t0, 1)
                     snap["title"] = note["title"]
+                    snap["task_status"] = state.get("task_status")
                     grand["runs"].append(snap)
                     _log(
-                        f"    ✔ 卡片={snap['cards']} 题目={snap['quizzes']} "
+                        f"    ✔ 卡片={snap['cards']} 本版题目={snap['quizzes_target']}"
+                        f" 正式题总数={snap['quizzes']} 影子残留={snap['shadows']} "
                         f"题型={snap['by_type']} 难度={snap['by_difficulty']} "
                         f"tokens={snap['usage']['tokens']} {snap['elapsed_s']}s"
                     )
@@ -552,9 +764,7 @@ def main() -> int:
                     encoding="utf-8",
                 )
 
-        (out_dir / "all-runs.json").write_text(
-            json.dumps(grand, ensure_ascii=False, indent=2), encoding="utf-8"
-        )
+        (out_dir / "all-runs.json").write_text(json.dumps(grand, ensure_ascii=False, indent=2), encoding="utf-8")
         _log(f"全部完成，原始数据：{out_dir / 'all-runs.json'}")
         return 0
     finally:

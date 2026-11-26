@@ -25,6 +25,7 @@ from sqlalchemy import select, func, case, or_
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..core import i18n
+from ..core.app_error import REVIEW_QUIZ_NOT_READY, AppError
 from ..config import get_settings
 from ..models.note import Note
 from ..models.quiz_item import QuizItem
@@ -42,6 +43,17 @@ settings = get_settings()
 
 
 DAILY_REVIEW_LIMIT = settings.daily_review_limit  # 每日最大答题数（单一来源 config，见 docs/decisions.md#F-12）
+
+#: 影子题（生成中/未转正）在**写路径**上的拒绝文案 —— 与 `api/quick_review.py`
+#: 的那一处**逐字相同**（2026-11-23，审计 A-06 遗留：`POST /api/review/submit`
+#: 是快速复习之外**第二条**写 `ReviewLog` 的路，上一轮只堵了快速复习那条）。
+#:
+#: 为什么不各写各的：同一个处境（"题还在生成，等一会儿再来"）给用户两句话，
+#: 前端就没法按 code + 文案稳定分流，翻译表里也会出现两份近似文案。
+#: `tests/test_quiz_shadow.py` 里有一条机械对照用例（改一侧就红）。
+SHADOW_QUIZ_NOT_READY_MESSAGE = "这道题还在生成中，暂时不能作答，请稍后重试"
+#: 与快速复习那条一致：409（不是 404 —— 题是存在的，只是还不能答）。
+SHADOW_QUIZ_NOT_READY_STATUS = 409
 
 
 async def _count_settled_today(db: AsyncSession, user_id: str, today_start) -> int:
@@ -131,7 +143,7 @@ async def _query_due_quizzes(
     `actual_limit` 怎么算，查询本身逐字相同。
     """
     # 子查询：统计每张卡片的错误次数，用于薄弱点优先排序
-    # （与主查询一致地排除回收站笔记的题目，保证排序口径一致）
+    # （与主查询一致地排除回收站笔记的题目，保证排序口径一致；影子题同理）
     error_subq = (
         select(
             QuizItem.card_id,
@@ -140,6 +152,8 @@ async def _query_due_quizzes(
         .join(ReviewLog, ReviewLog.quiz_id == QuizItem.id, isouter=True)
         .where(
             QuizItem.user_id == user_id,
+            # B1 影子机制：生成中/未转正的题不参与任何口径
+            QuizItem.is_shadow.is_(False),
             or_(
                 QuizItem.note_id.is_(None),
                 select(Note.id).where(Note.id == QuizItem.note_id, Note.trashed_at.is_(None)).exists(),
@@ -154,6 +168,11 @@ async def _query_due_quizzes(
         select(QuizItem)
         .where(
             QuizItem.user_id == user_id,
+            # B1 影子机制（2026-11 AI 审计 P1-6）：影子题**不进复习队列**。
+            # 它们是重跑出题过程中还未转正的产物（`is_shadow=True`），
+            # 让它们出现在队列里等于把"还没确认的新题"塞给正在复习的用户；
+            # 且它们没有 ReviewState，答了也推进不了状态表。
+            QuizItem.is_shadow.is_(False),
             (QuizItem.next_review_at <= now) | (QuizItem.next_review_at.is_(None)),
             or_(
                 QuizItem.note_id.is_(None),
@@ -221,6 +240,13 @@ async def submit_answer(
               next_review_at，以及 self_rating / grading_method /
               needs_self_assessment / completing_placeholder / grading_reason
               （供 UI 决定是否请用户自评）
+
+    Raises:
+        AppError: `REVIEW_QUIZ_NOT_READY` / 409 —— 题目是**影子题**（生成中/未转正）。
+            这是唯一一条抛异常的路径（其余"不能答"的处境都走 `{"error": ...}`），
+            因为它的 error_code 与 HTTP 状态必须是 409，而调用方按 `"error" in result`
+            分流只会给出 404。文案与 `api/quick_review.py` 逐字相同（见
+            `SHADOW_QUIZ_NOT_READY_MESSAGE`），且**抛在任何写操作之前**。
     """
     # 1. 查询题目
     result = await db.execute(
@@ -232,6 +258,25 @@ async def submit_answer(
     quiz = result.scalars().first()
     if not quiz:
         return {"error": "题目不存在"}
+
+    # 1.05 影子题（生成中/未转正）**拒绝** —— 2026-11-23（审计 A-06 遗留）
+    #
+    # 上一轮只堵了快速复习的写路径（`api/quick_review.py` 的 409）。普通复习这条路
+    # 仍可"知道 id 就作答"：影子题的 `next_review_at IS NULL` 会让到期校验（`1.55`）
+    # 直接通过（`NULL` 走"立即可复习"那一支），于是写出 `ReviewLog` —— 而
+    # `review_logs.quiz_id` 是 NO ACTION 外键，转正删影子行时整笔回滚（A-06）。
+    #
+    # 判在**取到题之后、任何写之前**：这样"拒绝"等价于"一行都没写"，
+    # 不需要依赖事后回滚（幂等/限额那几段都会先读 `ReviewLog`，先挡更省事）。
+    # 抛 AppError 而不是返回 `{"error": ...}`：`api/review.py` 把返回的 error 一律
+    # 映射成 404 `REVIEW_QUIZ_NOT_FOUND`，而这里的正确处境是 409 —— 题存在、暂时不能答。
+    if quiz.is_shadow:
+        logger.info(
+            "拒绝作答影子题: user=%s, quiz=%s（生成中/未转正，不写 ReviewLog）",
+            user_id[:8],
+            quiz_id[:8],
+        )
+        raise AppError(REVIEW_QUIZ_NOT_READY, SHADOW_QUIZ_NOT_READY_MESSAGE, SHADOW_QUIZ_NOT_READY_STATUS)
 
     # 题目类型在限额校验之前就要用到（决定本次提交是否会产生占位记录）
     question_type = quiz.question_type.value
@@ -641,6 +686,9 @@ async def get_review_stats(
             select(QuizItem.id)
             .where(
                 QuizItem.user_id == user_id,
+                # B1：与 `_query_due_quizzes` 同口径 —— 计数与列表不能各说各话
+                # （"上面显示还剩 5 道，下面列表 3 道"这类分叉正是 01-M2 的病根）
+                QuizItem.is_shadow.is_(False),
                 (QuizItem.next_review_at <= now) | (QuizItem.next_review_at.is_(None)),
                 or_(
                     QuizItem.note_id.is_(None),
@@ -692,6 +740,8 @@ async def get_review_stats(
         .select_from(QuizItem)
         .where(
             QuizItem.user_id == user_id,
+            # B1：影子题不算"我的题目"—— 生成中/已回滚的新题不该让库存数跳动
+            QuizItem.is_shadow.is_(False),
             or_(
                 QuizItem.note_id.is_(None),
                 select(Note.id).where(Note.id == QuizItem.note_id, Note.trashed_at.is_(None)).exists(),
@@ -710,67 +760,4 @@ async def get_review_stats(
         "total_accuracy": round(total_correct / total_reviews * 100, 1) if total_reviews > 0 else 0,
         "total_quizzes": total_quizzes,
         "daily_limit": effective_limit,  # 每日答题上限下发给前端，见 docs/decisions.md#F-12
-    }
-
-
-async def get_review_history(
-    user_id: str,
-    db: AsyncSession,
-    page: int = 1,
-    page_size: int = 20,
-) -> Dict[str, Any]:
-    """
-    获取用户复习历史（分页）
-
-    Args:
-        user_id: 用户 ID
-        db: 数据库会话
-        page: 页码
-        page_size: 每页数量
-
-    Returns:
-        Dict: 复习历史列表和分页信息
-    """
-    # 计算总数
-    count_result = await db.execute(
-        select(func.count())
-        .select_from(ReviewLog)
-        .where(
-            ReviewLog.user_id == user_id,
-        )
-    )
-    total = count_result.scalar() or 0
-
-    # 分页查询
-    result = await db.execute(
-        select(ReviewLog)
-        .where(
-            ReviewLog.user_id == user_id,
-        )
-        .order_by(ReviewLog.review_at.desc())
-        .offset((page - 1) * page_size)
-        .limit(page_size)
-    )
-    logs = list(result.scalars().all())
-
-    items = []
-    for log in logs:
-        items.append(
-            {
-                "id": log.id,
-                "quiz_id": log.quiz_id,
-                "note_id": log.note_id,
-                "user_answer": log.user_answer,
-                "is_correct": log.is_correct,
-                "quality": log.quality,
-                "time_spent_ms": log.time_spent_ms,
-                "review_at": log.review_at.isoformat() if log.review_at else None,
-            }
-        )
-
-    return {
-        "items": items,
-        "total": total,
-        "page": page,
-        "page_size": page_size,
     }

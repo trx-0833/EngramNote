@@ -28,8 +28,25 @@ export interface QuizCardQuestion {
   review_count?: number;
   interval?: number;
   /** 卡片与笔记 ID：用于"原文语境"（阶段 3.13） */
-  card_id?: string;
-  note_id?: string;
+  ///
+  /// ⚠️ `card_id` / `note_id` 都允许 `null`（2026-11-23，AI 审计 F-B1-1 + 同形态补修）：
+  ///
+  /// **真正可空的是 `quiz_items.card_id` / `quiz_items.note_id`**（后端 `quiz_items`
+  /// 表的两列，`PRAGMA table_info` 实测 `notnull=0`），语义分别是：
+  /// - `card_id = null` ⇒ **原卡片已被重建**（重跑理解时 `shadow_promotion` 把别的
+  ///   笔记引用本篇卡片的题置空，只断链、保留题目）；
+  /// - `note_id = null` ⇒ **原笔记已被物理删除**（`ON DELETE SET NULL`，题目保留）。
+  ///
+  /// ⚠️ 不是 `review_states.card_id` —— `review_states` **根本没有 `card_id` 列**
+  /// （它的可空列是 `item_id`，且 `NOT NULL`）。2026-11-23 之前这里写成
+  /// `review_states.card_id`，是抄错了表名。
+  ///
+  /// 后端 `DueQuizResponse` 原先把这两个字段声明成必填 `str`，一旦真的出现 NULL 行，
+  /// 整批 `/api/review/due` 会 422（不是跳过那一题，是复习页打不开）。后端已放宽为
+  /// `Optional[str]`，前端必须跟着允许 `null`，否则拿到 NULL 的那一题会 TS 报错；
+  /// 上层一律用 `card_id ?` / `note_id &&` 判空，不假设它们一定存在。
+  card_id?: string | null;
+  note_id?: string | null;
 }
 
 interface QuizAnswerCardProps {

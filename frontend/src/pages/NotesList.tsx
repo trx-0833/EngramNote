@@ -28,7 +28,7 @@ import { useRememberListUrl } from '../hooks/useRememberListUrl';
 import { useUrlNumber, useUrlPatch, useUrlState } from '../hooks/useUrlState';
 import { statusClass, useLabels } from '../utils/labels';
 // 日期**格式**的唯一出口（i18n 阶段 0）：本页此前自己写死 `'zh-CN'`
-import { formatDate } from '../utils/datetime';
+import { formatDateTime, formatRelative } from '../utils/datetime';
 // 页面标题（visual-refactor-plan 批次 C1）：1.25rem → 1.5rem
 import PageHeader from '../components/PageHeader';
 import { useToast } from '../components/Toast';
@@ -576,8 +576,11 @@ export default function NotesList() {
                       展示的字段换了、格式与位置一字未改，也没有新增文案
                       （这一项本来就没有标签）。字段缺失时回落到创建时间，
                       避免契约漂移时渲染出 "Invalid Date"。 */}
-                  <span style={{ fontSize: '0.8rem', color: 'var(--color-text-secondary)' }}>
-                    {formatDate(note.updated_at || note.created_at)}
+                  <span
+                    style={{ fontSize: '0.8rem', color: 'var(--color-text-secondary)' }}
+                    title={formatDateTime(note.updated_at || note.created_at)}
+                  >
+                    {formatRelative(note.updated_at || note.created_at)}
                   </span>
                 </div>
                 {/* 错误信息，仅 status 为 failed 时显示 */}

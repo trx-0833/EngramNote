@@ -8,8 +8,10 @@
  * 4. 7天趋势柱状图
  * 5. 最近笔记列表
  */
+import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Link, useNavigate } from 'react-router-dom';
+import { patchSettings } from '../api/settings';
 import {
   getNotes,
   getReviewStats,
@@ -33,7 +35,7 @@ import ErrorDisplay from '../components/ErrorDisplay';
 import Icon from '../components/Icon';
 import ReminderBanner from '../components/ReminderBanner';
 // 日期**格式**的唯一出口（i18n 阶段 0）：本页此前自己写死 `'zh-CN'`
-import { formatDate } from '../utils/datetime';
+import { formatDateTime, formatRelative } from '../utils/datetime';
 // 页面标题（visual-refactor-plan 批次 C1）：本页原先是内联写的
 // `<h1 style={{ fontSize: '2rem' }}>`，统一进组件后是 1.5rem —— 见 PageHeader.tsx
 import PageHeader from '../components/PageHeader';
@@ -173,6 +175,9 @@ export default function Dashboard() {
   const { t } = useTranslation();
   const { sourceTypeLabels, statusLabels, cardTypeLabels, questionTypeLabels } = useLabels();
   const navigate = useNavigate();
+  // C18（2026-11-20）：清积压——当 due_count > daily_limit 时的一键调高上限
+  const [catchingUp, setCatchingUp] = useState(false);
+  const [catchUpError, setCatchUpError] = useState(false);
   /**
    * 仪表盘取数（迁移 5.2 / C1，2026-10-22）
    *
@@ -263,9 +268,18 @@ export default function Dashboard() {
       {/* 欢迎区域 */}
       <section style={{ marginBottom: 'var(--space-xl)' }}>
         {/* 页面标题（批次 C1）：2rem → 1.5rem。
-            导航名是「仪表盘」、页内标题是「欢迎使用 EngramNote」——
-            这一处不一致属于产品语义，本批**只登记不改**（见计划 C1 的"顺带修"第 ② 条）。 */}
-        <PageHeader title={t('dashboard.welcome')} spacing="sm" />
+            体验微批（2026-11-21）：按时段问候替代静态「欢迎使用」——
+            打开应用的第一眼是「晚上好」而不是一句不变的标语。 */}
+        {(() => {
+          const h = new Date().getHours();
+          const greetingKey =
+            h >= 5 && h < 12
+              ? 'dashboard.greetingMorning'
+              : h >= 12 && h < 18
+                ? 'dashboard.greetingAfternoon'
+                : 'dashboard.greetingEvening';
+          return <PageHeader title={t(greetingKey)} spacing="sm" />;
+        })()}
         <p
           className="fade-in"
           style={{ color: 'var(--color-text-secondary)', marginBottom: 'var(--space-md)' }}
@@ -531,6 +545,62 @@ export default function Dashboard() {
                   accuracy: reviewStats.today_accuracy,
                 })}
               </p>
+              {/* C18（2026-11-20）：清积压——当到期数超过每日上限时，显示积压量
+                  + 一键调高上限按钮（PATCH settings 的 daily_review_limit） */}
+              {reviewStats.daily_limit > 0 && reviewStats.due_count > reviewStats.daily_limit && (
+                <div
+                  style={{
+                    marginTop: 'var(--space-xs)',
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: 'var(--space-xs)',
+                    flexWrap: 'wrap',
+                  }}
+                >
+                  <span
+                    style={{
+                      fontSize: '0.8rem',
+                      padding: '2px 8px',
+                      borderRadius: 3,
+                      background: 'var(--color-warning-bg, #fef3c7)',
+                      color: 'var(--color-warning, #92400e)',
+                    }}
+                  >
+                    {t('dashboard.backlog', {
+                      backlog: reviewStats.due_count - reviewStats.daily_limit,
+                      limit: reviewStats.daily_limit,
+                    })}
+                  </span>
+                  <button
+                    className="btn btn-secondary"
+                    style={{ fontSize: '0.75rem', padding: '2px 10px' }}
+                    disabled={catchingUp}
+                    onClick={async () => {
+                      setCatchingUp(true);
+                      setCatchUpError(false);
+                      try {
+                        await patchSettings({
+                          study: { daily_review_limit: reviewStats.due_count },
+                        });
+                        await refetch();
+                      } catch {
+                        setCatchUpError(true);
+                      } finally {
+                        setCatchingUp(false);
+                      }
+                    }}
+                  >
+                    {catchingUp
+                      ? t('common.loading')
+                      : t('dashboard.catchUp', { count: reviewStats.due_count })}
+                  </button>
+                  {catchUpError && (
+                    <span style={{ fontSize: '0.75rem', color: 'var(--color-error, #dc2626)' }}>
+                      {t('dashboard.catchUpError')}
+                    </span>
+                  )}
+                </div>
+              )}
             </div>
             <button className="btn btn-primary" onClick={() => navigate('/review')}>
               {t('dashboard.startReview')}
@@ -774,8 +844,11 @@ export default function Dashboard() {
                     <span className={statusClass(note.status)} style={{ fontSize: '0.8rem' }}>
                       {statusLabels[note.status] || note.status}
                     </span>
-                    <span style={{ fontSize: '0.8rem', color: 'var(--color-text-secondary)' }}>
-                      {formatDate(note.created_at)}
+                    <span
+                      style={{ fontSize: '0.8rem', color: 'var(--color-text-secondary)' }}
+                      title={formatDateTime(note.created_at)}
+                    >
+                      {formatRelative(note.created_at)}
                     </span>
                   </div>
                 </div>

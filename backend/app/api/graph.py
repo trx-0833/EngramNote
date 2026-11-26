@@ -7,7 +7,11 @@
 - 获取用户知识图谱数据（GET /api/graph）
 - 获取自动建议的关系（GET /api/graph/suggestions）
 - 手动触发相关关系建议（POST /api/graph/suggest）
-- 触发语义关系推断（POST /api/graph/suggest-semantic）
+- 触发向量关系建议（POST /api/graph/suggest）
+
+（2026-11-19 C1：POST /suggest-semantic 孤儿端点已删除——图谱页实际走
+/api/graph/suggest 与 Beat 自动建议，身世与复活配方见
+docs/orphan-endpoints-archive.md。）
 - 确认/拒绝建议关系（POST /api/graph/confirm、/reject）
 - 手动创建关系（POST /api/graph/relation）
 - 删除关系（DELETE /api/graph/relation/{relation_id}）
@@ -49,10 +53,9 @@ from ..schemas.graph import (
     GraphRelationOperationResponse,
     GraphSuggestResponse,
     GraphBatchOperationResponse,
-    SemanticRelationsResponse,
 )
 from ..services import graph_service
-from ..services.graph_service import GraphSuggestionError, suggest_semantic_relations
+from ..services.graph_service import GraphSuggestionError
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
@@ -108,15 +111,14 @@ async def get_graph_stats(
 
     if include_duplicates:
         try:
-            pairs = await graph_service.find_suspected_duplicate_cards(
-                current_user.id, db
-            )
+            pairs = await graph_service.find_suspected_duplicate_cards(current_user.id, db)
             stats["suspected_duplicate_pairs"] = len(pairs)
             stats["suspected_duplicates"] = pairs
         except Exception as exc:  # noqa: BLE001 - 附加读数不该让统计失败
             logger.warning(
                 "图谱统计：疑似重复卡查询失败（该字段留空）| %s: %s",
-                type(exc).__name__, exc,
+                type(exc).__name__,
+                exc,
             )
             stats["suspected_duplicate_pairs"] = None
             stats["suspected_duplicates"] = None
@@ -222,9 +224,7 @@ async def suggest_relations_api(
     try:
         remaining = await graph_service.count_isolated_cards(current_user.id, db)
     except Exception as exc:  # noqa: BLE001 - 附加读数不该让建议结果丢失
-        logger.warning(
-            "图谱建议：孤点数统计失败（该字段留空）| %s: %s", type(exc).__name__, exc
-        )
+        logger.warning("图谱建议：孤点数统计失败（该字段留空）| %s: %s", type(exc).__name__, exc)
 
     return {
         "success": True,
@@ -252,9 +252,7 @@ async def confirm_relation(
     )
 
     if not result.get("success"):
-        raise AppError(
-            GRAPH_RELATION_OPERATION_FAILED, result.get("error", "操作失败"), 400
-        )
+        raise AppError(GRAPH_RELATION_OPERATION_FAILED, result.get("error", "操作失败"), 400)
 
     return result
 
@@ -277,9 +275,7 @@ async def reject_relation(
     )
 
     if not result.get("success"):
-        raise AppError(
-            GRAPH_RELATION_OPERATION_FAILED, result.get("error", "操作失败"), 400
-        )
+        raise AppError(GRAPH_RELATION_OPERATION_FAILED, result.get("error", "操作失败"), 400)
 
     return result
 
@@ -346,9 +342,7 @@ async def create_relation(
     )
 
     if not result.get("success"):
-        raise AppError(
-            GRAPH_RELATION_OPERATION_FAILED, result.get("error", "操作失败"), 400
-        )
+        raise AppError(GRAPH_RELATION_OPERATION_FAILED, result.get("error", "操作失败"), 400)
 
     return result
 
@@ -371,23 +365,6 @@ async def delete_relation(
     )
 
     if not result.get("success"):
-        raise AppError(
-            GRAPH_RELATION_NOT_FOUND, result.get("error", "关系不存在"), 404
-        )
+        raise AppError(GRAPH_RELATION_NOT_FOUND, result.get("error", "关系不存在"), 404)
 
-    return result
-
-
-@router.post("/suggest-semantic", response_model=SemanticRelationsResponse)
-async def suggest_semantic_relations_api(
-    current_user: User = Depends(get_current_user_dependency),
-    db: AsyncSession = Depends(get_db),
-):
-    """
-    触发语义关系推断（手动）
-
-    基于用户的所有知识卡片（限 100 张），用 LLM 推断 prerequisite/subsequent/contrast 关系。
-    已存在任何关系的卡片对会被跳过，不重复推断。
-    """
-    result = await suggest_semantic_relations(current_user.id, db)
     return result

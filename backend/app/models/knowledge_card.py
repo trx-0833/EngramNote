@@ -33,6 +33,7 @@ class CardType(str, enum.Enum):
     - qa: 问答对，直接以问答形式呈现
     - definition: 定义类知识点，需要精确记忆
     """
+
     concept = "concept"
     formula = "formula"
     qa = "qa"
@@ -48,6 +49,7 @@ class CardCategory(str, enum.Enum):
     - blind_spot: 盲点（资料有但笔记未覆盖）
     - extension: 拓展知识点（基于掌握度生成）
     """
+
     regular = "regular"
     blind_spot = "blind_spot"
     extension = "extension"
@@ -80,9 +82,10 @@ class KnowledgeCard(BaseModel):
         created_at: 创建时间（继承自 BaseModel）
         updated_at: 更新时间（继承自 BaseModel）
     """
+
     __tablename__ = "knowledge_cards"
 
-    user_id: Mapped[str] = mapped_column(String, ForeignKey("users.id"), index=True, nullable=False)
+    user_id: Mapped[str] = mapped_column(String, ForeignKey("users.id", ondelete="CASCADE"), index=True, nullable=False)
     # 来源笔记 ID；可空——物理删除笔记时勾选"提升核心卡片"则置 NULL，卡片成为图谱独立节点
     note_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("notes.id"), index=True, nullable=True)
     card_type: Mapped[CardType] = mapped_column(Enum(CardType), nullable=False)
@@ -92,12 +95,16 @@ class KnowledgeCard(BaseModel):
     chapter_title: Mapped[Optional[str]] = mapped_column(String(500), nullable=True)
     source_text: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     metadata_: Mapped[Optional[Dict[str, Any]]] = mapped_column("metadata", JSON, nullable=True)
-    card_category: Mapped[CardCategory] = mapped_column(Enum(CardCategory), default=CardCategory.regular, nullable=False)
+    card_category: Mapped[CardCategory] = mapped_column(
+        Enum(CardCategory), default=CardCategory.regular, nullable=False
+    )
     is_key_point: Mapped[bool] = mapped_column(default=False, nullable=False)
     is_difficulty: Mapped[bool] = mapped_column(default=False, nullable=False)
     mastery_level: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
     source_note_ids: Mapped[Optional[List[str]]] = mapped_column(JSON, nullable=True)
-    parent_card_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("knowledge_cards.id"), nullable=True, index=True)
+    parent_card_id: Mapped[Optional[str]] = mapped_column(
+        String, ForeignKey("knowledge_cards.id"), nullable=True, index=True
+    )
     #: 卡片内容的规范化指纹（阶段 4.8：重跑理解的幂等键）
     #:
     #: ## 为什么必须是**独立成列**，而不是每次重跑时现算
@@ -131,6 +138,14 @@ class KnowledgeCard(BaseModel):
     #: 与 4.2 里 `cost` 为 NULL 而不是 0 是同一条原则。
     prompt_version: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
 
+    #: 影子标记（C4，2026-11-20：重跑理解的原子替换）
+    #:
+    #: 重跑理解不再"先删光再跑"——新卡片以影子状态生成（对用户不可见、
+    #: 不进复习队列），生成**成功**后一次性转正（去标记 + 清旧卡），
+    #: 失败则只删影子、旧卡原封不动。与 content_hash 复用互补：
+    #: 同内容卡片在影子模式下仍复用旧卡（不创建影子副本），复习记录保留。
+    is_shadow: Mapped[bool] = mapped_column(default=False, nullable=False, index=True)
+
     #: 卡片嵌入向量（阶段：关系判定提速）
     #:
     #: ## 为什么必须持久化
@@ -162,9 +177,7 @@ class KnowledgeCard(BaseModel):
     embedding: Mapped[Optional[bytes]] = mapped_column(LargeBinary, nullable=True)
     #: 冗余布尔标记：关系建议要按用户过滤 + 只取已嵌入的行，
     #: 避免每次都对 BLOB 列做 `IS NOT NULL` 判断（与 `chunks.has_embedding` 同理）
-    has_embedding: Mapped[bool] = mapped_column(
-        Boolean, nullable=False, default=False, server_default="0"
-    )
+    has_embedding: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="0")
 
     __table_args__ = (
         # 关系建议的取数路径：按用户过滤 + 只取已嵌入的行

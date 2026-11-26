@@ -121,3 +121,23 @@ class TestPurgeWithCardLevelReviewLogs:
             log = await db.get(ReviewLog, keep_log)
         assert card is not None and card.note_id is None, "核心卡片没有被提升"
         assert log is not None, "提升卡片的复习历史被误删了"
+
+    async def test_purge_keeps_cross_note_review_logs(self, test_db):
+        """★ 2026-11 审计 01-M5：purge 不得误删引用本笔记卡片的其他笔记复习历史
+
+        同一场景在重跑路径（api/understanding.py）选择「置空保留」——purge 曾
+        按 card_id 无差别删，两个入口语义相反。修复后与重跑对齐。
+        """
+        uid = await _make_user(test_db)
+        other_note = await _make_note(test_db, uid)
+        note_id = await _make_note(test_db, uid)
+        card_id = await _make_card(test_db, uid, note_id)
+        cross_log = await _make_card_review_log(test_db, uid, card_id, other_note)
+
+        await _purge(test_db, note_id)
+
+        assert not await _exists(test_db, KnowledgeCard, card_id), "本笔记卡片应被删除"
+        async with test_db() as db:
+            row = await db.get(ReviewLog, cross_log)
+        assert row is not None, "跨笔记的复习历史被误删了"
+        assert row.card_id is None, "跨笔记复习记录应置空保留，而不是消失"

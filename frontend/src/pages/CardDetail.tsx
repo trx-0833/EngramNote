@@ -73,7 +73,10 @@ export default function CardDetail() {
     enabled: !!cardId,
     queryFn: async ({ signal }) => {
       const cardData = await getKnowledgeCard(cardId!, { signal });
-      const qData = await getQuestions(1, 20, cardData.note_id);
+      // `cardData.note_id` 自 2026-11-25 起是 `string | null`（契约变更：物理删除笔记并
+      // "提升核心卡片"后卡片成为独立节点）。`getQuestions` 的第三个参数是
+      // `noteId?: string` —— `undefined` 表示"不按笔记过滤"，与 `null` 在这里同义。
+      const qData = await getQuestions(1, 20, cardData.note_id ?? undefined);
       // 只留属于这张卡片的题目（接口按笔记返回）
       return {
         card: cardData,

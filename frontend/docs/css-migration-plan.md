@@ -2,11 +2,12 @@
 
 > **状态：活文档** ｜ 最后核对：2026-09-23 ｜ 权威性：本主题的现状依据
 > 状态：**机制已建立 + 试点已落地 + 第一批（4 表）已落地 + 第二批（markdown-extras 拆分）已落地
-> + 第三批（learning 按归属拆分 + dashboard 收尾/StatCard）已落地
-> + 第四批（序 5 `assessment.css` 拆分 + 16 条冲突裁决）已落地
-> + 第五~九批（序 8 / 9 / 10 / 12 / 13 全部落地，两张补丁层已清空）已落地**。
-> 规范见 [`css-convention.md`](./css-convention.md)；实测证据见
-> [`migration-evidence/`](./migration-evidence/)。
+>
+> - 第三批（learning 按归属拆分 + dashboard 收尾/StatCard）已落地
+> - 第四批（序 5 `assessment.css` 拆分 + 16 条冲突裁决）已落地
+> - 第五~九批（序 8 / 9 / 10 / 12 / 13 全部落地，两张补丁层已清空）已落地**。
+>   规范见 [`css-convention.md`](./css-convention.md)；实测证据见
+>   [`migration-evidence/`](./migration-evidence/)。
 >
 > 进度：序 **1 / 2 / 3 / 4 / 5 / 6 / 8 / 9 / 10 / 12 / 13 已完成**（**序 6 的"停"已收掉** ——
 > 5 条 `.adhd-*` 规则进 `src/hooks/useAdhdReader.module.css`，类名改由模块导出：
@@ -62,22 +63,22 @@
 **风险**列的判据是：它被多少切片外的文件使用、以及是否被 `responsive.css`
 或测试命中。
 
-| 序 | 样式表 | 主要类数 | 内容 | 风险 | 状态 / 迁移方式 |
-|---|---|---|---|---|---|
-| 1 | `auth.css` | 7 | 登录/注册卡片 | 低：只被 auth 页用 | ✅ **已完成** → `pages/Auth.module.css`（Login + Register 共用） |
-| 2 | `cleaning.css` | 15 | 清洗面板、重复块对比 | 低：`CleaningPanel` 专用 | ✅ **已完成** → `components/CleaningPanel.module.css` |
-| 3 | `diff.css` | 13 | 版本对比 | 低 | ✅ **已完成** → `components/DiffView.module.css` |
-| 4 | `dashboard.css` | 13 | 仪表盘卡片、统计数字 | 中：`.progress-bar*` 被 **5 处**共用；`.stat-card*` 被 **2 个页面**共用 | ✅ **已完成**（第一批搬走仪表盘私有的 5 条；第三批抽出 `components/StatCard.tsx` 后把 `.stat-card*`(9) + `.stat-number` 的 480px 档搬进 `components/StatCard.module.css`；`.progress-bar*`(3) 按判据留全局，见 §4.3） |
-| 5 | `assessment.css` | 22 | 学习评估页 | **高**：`.quiz-question-*` 与 `refinements.css` 打架（14 条属性冲突）；`.knowledge-points-grid` 被 `responsive.css` 命中 | ✅ **已完成**（第四批：**先用真实 Chromium 测出哪一套生效**，再按胜者拆；20 条进 `pages/LearningAssessment.module.css`，另有 `refinements.css` 的 14 条与 `responsive.css` 的 1 条随行；留全局的 3 组见 §4.9） |
-| 6 | `markdown.css` | 5 | `.markdown-body` + ADHD 阅读器 | **高**：内容来自 `marked`，没有组件可挂类名 | ✅ **已完成**（序 6 收尾）：`.markdown-body` 与它的正文规则（含 768px 档）按判据 **1 / 2 / 4 留全局**；5 条 `.adhd-*` 规则**进 `src/hooks/useAdhdReader.module.css`**，四个类名改由模块导出、hook 用 `styles.*` 写入。第三批判"停"的两条理由里，"写入点不在可改范围"是**范围**问题（已解决），"`.markdown-body` 留全局"仍然成立且**没有被动过**。逐条见 §4.11 与证据 `5.6-14`；第三批当时的结论 `5.6-07` 保留为历史记录 |
-| 7 | `learning.css` | **18**（迁移前 22） | 问答气泡/上传区/选项/反馈/筛选/分段/搜索/空态/加载 | 中：试点已搬走 4 条；第三批又搬走 6 条（三个单消费者组）；剩 12 条被多个不相邻功能共用 | ⚠️ **按归属部分完成**：`.qa-*`→`pages/QA.module.css`、`.upload-zone*`→`pages/Upload.module.css`、`.search-input-*`→`pages/NotesList.module.css`；`.filter-pill*` / `.segment-*` / `.collapse-arrow*` / `.state-*` / `.spinner` 留全局（§4.8 有逐组的文件数） |
-| 8 | `components.css` | 52 | `.btn` `.card` `.badge` `.container` 等公共件 | **最高**：`.btn` 45 处、`.card` 35 处引用；`.container` 被测试查 | ✅ **已完成**（第五批：只搬明确单一归属的 `.note-detail-*` / `.note-list-*` / `.edit-split`，连 `responsive.css` 的 8 条窄屏规则一起；`.btn` / `.card` / `.container` / `.badge` / `.status-*` 等公共件按判据留全局，见 §4.10） |
-| 9 | `layout.css` | 27 | 侧边栏 / 顶栏 / 布局骨架 | **最高**：`responsive.css` 命中 12 个类名、测试命中 5 个 | ✅ **已完成**（第六批：侧边栏一整节 + `App` 骨架 + `responsive.css` 同批 12 条 → `Sidebar.module.css` / `App.module.css`；`App.test.tsx` / `Sidebar.test.tsx` 的类名查询改成语义查询或模块导出） |
-| 10 | `graph.css` | 47 | 知识图谱 | **最高**：`responsive.css` 命中 12 个类名，测试查 `.graph-search-input` | ✅ **已完成**（第七批：整份 → `components/graph/Graph.module.css` + `responsive.css` 16 条；`KnowledgeGraph.test.tsx` 的 5 处类名查询改用模块导出；`mobile-input-font-size.test.ts` 的 owner 跟着搬） |
-| 11 | `markdown-extras.css` | 22 | KaTeX / AI 提问面板 / 引用高亮 | 中：`.katex*` 是第三方 DOM | ⚠️ **部分完成**：`.ask-ai-*`(17) + `.selection-menu`(3) 已搬；KaTeX(4) 与批注高亮(6，含 `citation-flash`) **留全局**（§4.6） |
-| 12 | `refinements.css` | 25 | **补丁层**（后加载覆盖前面） | **最高**：它存在的意义就是覆盖别人 | ✅ **已完成**（第八批：`.card-hover` 的胜者值搬回 `components.css`；`.btn:disabled` / `.card` 窄屏 / `.filter-pill*` / `.segment-btn*` 各回归属；`.markdown-editor` / `.edit-toolbar` 进 `EditSplitView.module.css`；12 条属性选择器按实测删除；**文件只剩注释**） |
-| 13 | `responsive.css` | 48 | 响应式补丁层 | **最高**：见 §1 | ✅ **已完成**（第九批：`.markdown-body` 一整组回 `markdown.css`；`.btn` / `.btn-ghost` / `.card` / `.page-header-row` / `.heading-serif` / 裸元素重置回 `components.css`；`.filter-pill` / `.segment-btn` 回 `learning.css`；**文件只剩注释**） |
-| 14 | `base.css` | 0 类 | **令牌层 + 重置** | — | **保持全局，永不迁移** |
+| 序  | 样式表                | 主要类数            | 内容                                               | 风险                                                                                                                     | 状态 / 迁移方式                                                                                                                                                                                                                                                                                                                                                                                                         |
+| --- | --------------------- | ------------------- | -------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1   | `auth.css`            | 7                   | 登录/注册卡片                                      | 低：只被 auth 页用                                                                                                       | ✅ **已完成** → `pages/Auth.module.css`（Login + Register 共用）                                                                                                                                                                                                                                                                                                                                                        |
+| 2   | `cleaning.css`        | 15                  | 清洗面板、重复块对比                               | 低：`CleaningPanel` 专用                                                                                                 | ✅ **已完成** → `components/CleaningPanel.module.css`                                                                                                                                                                                                                                                                                                                                                                   |
+| 3   | `diff.css`            | 13                  | 版本对比                                           | 低                                                                                                                       | ✅ **已完成** → `components/DiffView.module.css`                                                                                                                                                                                                                                                                                                                                                                        |
+| 4   | `dashboard.css`       | 13                  | 仪表盘卡片、统计数字                               | 中：`.progress-bar*` 被 **5 处**共用；`.stat-card*` 被 **2 个页面**共用                                                  | ✅ **已完成**（第一批搬走仪表盘私有的 5 条；第三批抽出 `components/StatCard.tsx` 后把 `.stat-card*`(9) + `.stat-number` 的 480px 档搬进 `components/StatCard.module.css`；`.progress-bar*`(3) 按判据留全局，见 §4.3）                                                                                                                                                                                                   |
+| 5   | `assessment.css`      | 22                  | 学习评估页                                         | **高**：`.quiz-question-*` 与 `refinements.css` 打架（14 条属性冲突）；`.knowledge-points-grid` 被 `responsive.css` 命中 | ✅ **已完成**（第四批：**先用真实 Chromium 测出哪一套生效**，再按胜者拆；20 条进 `pages/LearningAssessment.module.css`，另有 `refinements.css` 的 14 条与 `responsive.css` 的 1 条随行；留全局的 3 组见 §4.9）                                                                                                                                                                                                          |
+| 6   | `markdown.css`        | 5                   | `.markdown-body` + ADHD 阅读器                     | **高**：内容来自 `marked`，没有组件可挂类名                                                                              | ✅ **已完成**（序 6 收尾）：`.markdown-body` 与它的正文规则（含 768px 档）按判据 **1 / 2 / 4 留全局**；5 条 `.adhd-*` 规则**进 `src/hooks/useAdhdReader.module.css`**，四个类名改由模块导出、hook 用 `styles.*` 写入。第三批判"停"的两条理由里，"写入点不在可改范围"是**范围**问题（已解决），"`.markdown-body` 留全局"仍然成立且**没有被动过**。逐条见 §4.11 与证据 `5.6-14`；第三批当时的结论 `5.6-07` 保留为历史记录 |
+| 7   | `learning.css`        | **18**（迁移前 22） | 问答气泡/上传区/选项/反馈/筛选/分段/搜索/空态/加载 | 中：试点已搬走 4 条；第三批又搬走 6 条（三个单消费者组）；剩 12 条被多个不相邻功能共用                                   | ⚠️ **按归属部分完成**：`.qa-*`→`pages/QA.module.css`、`.upload-zone*`→`pages/Upload.module.css`、`.search-input-*`→`pages/NotesList.module.css`；`.filter-pill*` / `.segment-*` / `.collapse-arrow*` / `.state-*` / `.spinner` 留全局（§4.8 有逐组的文件数）                                                                                                                                                            |
+| 8   | `components.css`      | 52                  | `.btn` `.card` `.badge` `.container` 等公共件      | **最高**：`.btn` 45 处、`.card` 35 处引用；`.container` 被测试查                                                         | ✅ **已完成**（第五批：只搬明确单一归属的 `.note-detail-*` / `.note-list-*` / `.edit-split`，连 `responsive.css` 的 8 条窄屏规则一起；`.btn` / `.card` / `.container` / `.badge` / `.status-*` 等公共件按判据留全局，见 §4.10）                                                                                                                                                                                         |
+| 9   | `layout.css`          | 27                  | 侧边栏 / 顶栏 / 布局骨架                           | **最高**：`responsive.css` 命中 12 个类名、测试命中 5 个                                                                 | ✅ **已完成**（第六批：侧边栏一整节 + `App` 骨架 + `responsive.css` 同批 12 条 → `Sidebar.module.css` / `App.module.css`；`App.test.tsx` / `Sidebar.test.tsx` 的类名查询改成语义查询或模块导出）                                                                                                                                                                                                                        |
+| 10  | `graph.css`           | 47                  | 知识图谱                                           | **最高**：`responsive.css` 命中 12 个类名，测试查 `.graph-search-input`                                                  | ✅ **已完成**（第七批：整份 → `components/graph/Graph.module.css` + `responsive.css` 16 条；`KnowledgeGraph.test.tsx` 的 5 处类名查询改用模块导出；`mobile-input-font-size.test.ts` 的 owner 跟着搬）                                                                                                                                                                                                                   |
+| 11  | `markdown-extras.css` | 22                  | KaTeX / AI 提问面板 / 引用高亮                     | 中：`.katex*` 是第三方 DOM                                                                                               | ⚠️ **部分完成**：`.ask-ai-*`(17) + `.selection-menu`(3) 已搬；KaTeX(4) 与批注高亮(6，含 `citation-flash`) **留全局**（§4.6）                                                                                                                                                                                                                                                                                            |
+| 12  | `refinements.css`     | 25                  | **补丁层**（后加载覆盖前面）                       | **最高**：它存在的意义就是覆盖别人                                                                                       | ✅ **已完成**（第八批：`.card-hover` 的胜者值搬回 `components.css`；`.btn:disabled` / `.card` 窄屏 / `.filter-pill*` / `.segment-btn*` 各回归属；`.markdown-editor` / `.edit-toolbar` 进 `EditSplitView.module.css`；12 条属性选择器按实测删除；**文件只剩注释**）                                                                                                                                                      |
+| 13  | `responsive.css`      | 48                  | 响应式补丁层                                       | **最高**：见 §1                                                                                                          | ✅ **已完成**（第九批：`.markdown-body` 一整组回 `markdown.css`；`.btn` / `.btn-ghost` / `.card` / `.page-header-row` / `.heading-serif` / 裸元素重置回 `components.css`；`.filter-pill` / `.segment-btn` 回 `learning.css`；**文件只剩注释**）                                                                                                                                                                         |
+| 14  | `base.css`            | 0 类                | **令牌层 + 重置**                                  | —                                                                                                                        | **保持全局，永不迁移**                                                                                                                                                                                                                                                                                                                                                                                                  |
 
 **顺序**：✅ 1–5 → ✅ 8 → ✅ 9 → ✅ 10 → ✅ 12 → ✅ 13（两个补丁层清空）。
 剩下的是跨批次事项：死 CSS 清理、跨媒体查询覆盖战与简写/长写竞争的自动检查
@@ -90,7 +91,7 @@
 `src/styles/base.css` 的 `:root` 增加：
 
 ```css
---radius-full: 9999px;   /* 胶囊/正圆：样式表里手写了 14 处 */
+--radius-full: 9999px; /* 胶囊/正圆：样式表里手写了 14 处 */
 ```
 
 并在模块里把 `rgba(15, 52, 96, 0.08)` 换成语义令牌 `--color-primary-light`
@@ -102,34 +103,34 @@ diff 无法审阅 —— 那应当**单独一轮**做。
 
 ### 3.2 试点切片
 
-| 原位置 | 规则 | 去向 |
-|---|---|---|
-| `learning.css:54-75` | `.quiz-option` `.quiz-option:hover` `.quiz-option-selected` | `QuizAnswerCard.module.css` |
-| `learning.css:79-93` | `.feedback-correct` `.feedback-incorrect` | `QuizAnswerCard.module.css` |
-| `responsive.css:299` | `@media(768px) .self-rating-btn` | `SelfRatingButtons.module.css` |
-| `responsive.css:401` | `@media(480px) .self-rating-btn` | `SelfRatingButtons.module.css` |
+| 原位置               | 规则                                                        | 去向                           |
+| -------------------- | ----------------------------------------------------------- | ------------------------------ |
+| `learning.css:54-75` | `.quiz-option` `.quiz-option:hover` `.quiz-option-selected` | `QuizAnswerCard.module.css`    |
+| `learning.css:79-93` | `.feedback-correct` `.feedback-incorrect`                   | `QuizAnswerCard.module.css`    |
+| `responsive.css:299` | `@media(768px) .self-rating-btn`                            | `SelfRatingButtons.module.css` |
+| `responsive.css:401` | `@media(480px) .self-rating-btn`                            | `SelfRatingButtons.module.css` |
 
 ### 3.3 刻意**没有**搬的
 
-| 类名 | 留在哪 | 为什么 |
-|---|---|---|
-| `.progress-bar` `.progress-bar-fill` | `dashboard.css` | 5 处使用；`ReviewProgress.test.tsx` / `Review.test.tsx` 按它查询 |
-| `.btn` `.card` `.btn-primary` | `components.css` | 全局公共件（45 / 35 处引用） |
-| `.self-rating-btn` 的**内联样式** | 未动 | 把 tsx 里约 30 行内联样式改成模块类属于**重构**，越出"证明没丢"的范围 |
-| `.feedback-pending` | **删除** | 全项目没有任何样式表定义它，是死类名 |
+| 类名                                 | 留在哪           | 为什么                                                                |
+| ------------------------------------ | ---------------- | --------------------------------------------------------------------- |
+| `.progress-bar` `.progress-bar-fill` | `dashboard.css`  | 5 处使用；`ReviewProgress.test.tsx` / `Review.test.tsx` 按它查询      |
+| `.btn` `.card` `.btn-primary`        | `components.css` | 全局公共件（45 / 35 处引用）                                          |
+| `.self-rating-btn` 的**内联样式**    | 未动             | 把 tsx 里约 30 行内联样式改成模块类属于**重构**，越出"证明没丢"的范围 |
+| `.feedback-pending`                  | **删除**         | 全项目没有任何样式表定义它，是死类名                                  |
 
 ## 4. 第一批：auth → cleaning → diff → dashboard
 
 ### 4.1 搬了什么（规则数逐条可查，见证据文件）
 
-| 样式表 | 规则数 | 去向 | 备注 |
-|---|---|---|---|
-| `auth.css` | 16 | `src/pages/Auth.module.css` | Login / Register 共用一份；含 `@keyframes scaleIn` → `authScaleIn` |
-| `cleaning.css` | 16 | `src/components/CleaningPanel.module.css` | 含 `@keyframes cleaning-pulse` → `cleaningPulse` |
-| `diff.css` | 21 | `src/components/DiffView.module.css` | 无动画；`diff-line-${type}` 拼串改成查表 |
-| `dashboard.css` | 5 / 17 | `src/pages/Dashboard.module.css` | 只搬仪表盘私有部分，见 §4.3 |
-| `responsive.css` | 2 | `src/pages/Dashboard.module.css` | 768px 档的 `.dashboard-two-col` / `.dashboard-review-card` |
-| **合计** | **60** | | 差集：**逐字保留 60 / 值有变化 0 / 丢失 0** |
+| 样式表           | 规则数 | 去向                                      | 备注                                                               |
+| ---------------- | ------ | ----------------------------------------- | ------------------------------------------------------------------ |
+| `auth.css`       | 16     | `src/pages/Auth.module.css`               | Login / Register 共用一份；含 `@keyframes scaleIn` → `authScaleIn` |
+| `cleaning.css`   | 16     | `src/components/CleaningPanel.module.css` | 含 `@keyframes cleaning-pulse` → `cleaningPulse`                   |
+| `diff.css`       | 21     | `src/components/DiffView.module.css`      | 无动画；`diff-line-${type}` 拼串改成查表                           |
+| `dashboard.css`  | 5 / 17 | `src/pages/Dashboard.module.css`          | 只搬仪表盘私有部分，见 §4.3                                        |
+| `responsive.css` | 2      | `src/pages/Dashboard.module.css`          | 768px 档的 `.dashboard-two-col` / `.dashboard-review-card`         |
+| **合计**         | **60** |                                           | 差集：**逐字保留 60 / 值有变化 0 / 丢失 0**                        |
 
 三个样式表由此变成**只剩注释的空文件**（`auth.css` / `cleaning.css` / `diff.css`）。
 **不能删文件**：`mobile-input-font-size.test.ts` 断言 `src/styles/*.css`
@@ -155,11 +156,11 @@ diff 无法审阅 —— 那应当**单独一轮**做。
 原计划写的是"拆：`.progress-bar*` 留全局，**其余进模块**"。
 **这一条是错的**，实际按"谁在用"分了三组：
 
-| 组 | 规则 | 去向 | 判据 |
-|---|---|---|---|
-| A 仪表盘私有 | `.dashboard-two-col` `.dashboard-review-card` `.trend-bar`(×3) | `pages/Dashboard.module.css` | grep 只命中 `pages/Dashboard.tsx` |
-| B 跨页共用 | `.stat-card`(×9) `.stat-label` | 留 `dashboard.css` | `Dashboard.tsx` **与** `TodayLearn.tsx` 都在用 |
-| C 跨功能共用 | `.progress-bar` `.progress-bar-fill`(×2) | 留 `dashboard.css` | 5 处在用 + 2 个测试按类名查询 |
+| 组           | 规则                                                           | 去向                         | 判据                                           |
+| ------------ | -------------------------------------------------------------- | ---------------------------- | ---------------------------------------------- |
+| A 仪表盘私有 | `.dashboard-two-col` `.dashboard-review-card` `.trend-bar`(×3) | `pages/Dashboard.module.css` | grep 只命中 `pages/Dashboard.tsx`              |
+| B 跨页共用   | `.stat-card`(×9) `.stat-label`                                 | 留 `dashboard.css`           | `Dashboard.tsx` **与** `TodayLearn.tsx` 都在用 |
+| C 跨功能共用 | `.progress-bar` `.progress-bar-fill`(×2)                       | 留 `dashboard.css`           | 5 处在用 + 2 个测试按类名查询                  |
 
 B 组按原计划搬的话，`TodayLearn.tsx` 就得
 `import styles from './Dashboard.module.css'` —— **页面模块被另一个页面引用**，
@@ -172,11 +173,11 @@ B 组按原计划搬的话，`TodayLearn.tsx` 就得
 
 ### 4.4 顺手发现并处理的两处死代码 / 遗留
 
-| 发现 | 处理 | 理由 |
-|---|---|---|
-| `.duplicate-block-text`（`CleaningPanel.tsx` 挂了它，**14 个样式表都没定义**） | **删除类名**，保留嵌套 div | 与试点轮删 `.feedback-pending` 同一处理；删 div 会改 DOM 层级，超出"纯搬家" |
-| `.cleaning-progress` / `.cleaning-progress-bar`（**没有任何 TSX 引用**） | **逐字搬进模块，不删** | 本轮的契约是"证明什么都没丢"。删死规则是"死 CSS 清理"，混进来会让"丢失"同时包含两种语义。已登记在 §7。**→ 收尾轮已删除**（连模块内的 `@keyframes cleaningPulse` 与 `base.css` 的 `cleaning-pulse` 一起；证据 `5.6-13`） |
-| `--color-bg-subtle` 从未在 `:root` 定义 | **照抄不改** | 三处用者的 fallback 各不相同（`#f7f8fa` / `#f7f7f8` / `#f5f6f8`），收成令牌要改掉其中两个颜色 = 顺手改外观 |
+| 发现                                                                           | 处理                       | 理由                                                                                                                                                                                                                    |
+| ------------------------------------------------------------------------------ | -------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `.duplicate-block-text`（`CleaningPanel.tsx` 挂了它，**14 个样式表都没定义**） | **删除类名**，保留嵌套 div | 与试点轮删 `.feedback-pending` 同一处理；删 div 会改 DOM 层级，超出"纯搬家"                                                                                                                                             |
+| `.cleaning-progress` / `.cleaning-progress-bar`（**没有任何 TSX 引用**）       | **逐字搬进模块，不删**     | 本轮的契约是"证明什么都没丢"。删死规则是"死 CSS 清理"，混进来会让"丢失"同时包含两种语义。已登记在 §7。**→ 收尾轮已删除**（连模块内的 `@keyframes cleaningPulse` 与 `base.css` 的 `cleaning-pulse` 一起；证据 `5.6-13`） |
+| `--color-bg-subtle` 从未在 `:root` 定义                                        | **照抄不改**               | 三处用者的 fallback 各不相同（`#f7f8fa` / `#f7f7f8` / `#f5f6f8`），收成令牌要改掉其中两个颜色 = 顺手改外观                                                                                                              |
 
 ### 4.5 TSX 侧唯一的结构性改动
 
@@ -189,7 +190,7 @@ const LINE_TYPE_CLASS: Record<DiffLine['type'], string> = {
   added: styles.diffLineAdded,
   removed: styles.diffLineRemoved,
   unchanged: styles.diffLineUnchanged,
-}
+};
 ```
 
 查表比拼串强的地方：类型少一个键 `tsc` 直接报错。
@@ -200,11 +201,11 @@ CSS Modules 返回的 Proxy 枚举出来是空的，见规范 §6。）
 
 原表 30 条规则，按"这些 DOM 是谁生成的"分成三组：
 
-| 组 | 规则 | 去向 | 判据 |
-|---|---|---|---|
-| `.ask-ai-*`（17） | AI 提问浮层的全部外观 | → `components/NoteAskPanel.module.css` | grep 只命中 `NoteAskPanel.tsx`；`responsive.css` / `refinements.css` 0 命中 |
-| `.selection-menu`（3） | 批注操作浮层 | → `pages/notedetail/SelectionMenu.module.css` | 同上，只命中 `SelectionMenu.tsx` |
-| KaTeX（4）+ 批注高亮（6，含 `@keyframes citation-flash`） | 公式与引用/批注底色 | **留全局** | 作用在 `marked` / KaTeX / `citationJump.ts` 生成的 **HTML 字符串**上，没有组件可以挂类名（规范 §4 第 3、4 条） |
+| 组                                                        | 规则                  | 去向                                          | 判据                                                                                                           |
+| --------------------------------------------------------- | --------------------- | --------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
+| `.ask-ai-*`（17）                                         | AI 提问浮层的全部外观 | → `components/NoteAskPanel.module.css`        | grep 只命中 `NoteAskPanel.tsx`；`responsive.css` / `refinements.css` 0 命中                                    |
+| `.selection-menu`（3）                                    | 批注操作浮层          | → `pages/notedetail/SelectionMenu.module.css` | 同上，只命中 `SelectionMenu.tsx`                                                                               |
+| KaTeX（4）+ 批注高亮（6，含 `@keyframes citation-flash`） | 公式与引用/批注底色   | **留全局**                                    | 作用在 `marked` / KaTeX / `citationJump.ts` 生成的 **HTML 字符串**上，没有组件可以挂类名（规范 §4 第 3、4 条） |
 
 差集：**20 条逐字保留 / 0 值变化 / 0 丢失**。留下的 10 条不是懒，是这三条
 判据都过不去 —— 给它们硬造模块只会让"谁生成这段 DOM"更难查。
@@ -248,12 +249,12 @@ CSS Modules 返回的 Proxy 枚举出来是空的，见规范 §6。）
 计划 §7.1 事先把它标成"可能是个停"，核实后**确实是**。5 条 `.adhd-*` 规则
 **全部**是 `.markdown-body.adhd-reader-active …` 的后代选择器，两半没法分开：
 
-| 事实 | 出处 |
-|---|---|
-| `.markdown-body` 被 **3 个不相邻功能**使用 | `pages/notedetail/MarkdownReader.tsx`、`pages/notedetail/EditSplitView.tsx`、`components/NoteAskPanel.tsx`（后者还 `document.querySelector('.markdown-body')`） |
+| 事实                                                               | 出处                                                                                                                                                                                         |
+| ------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `.markdown-body` 被 **3 个不相邻功能**使用                         | `pages/notedetail/MarkdownReader.tsx`、`pages/notedetail/EditSplitView.tsx`、`components/NoteAskPanel.tsx`（后者还 `document.querySelector('.markdown-body')`）                              |
 | 4 个 `.adhd-*` 类名的**全部写入点**在 `src/hooks/useAdhdReader.ts` | `:36` `classList.contains('adhd-line-marker')`、`:165` `marker.className = 'adhd-line-marker'`、`:216/:217/:274` `adhd-current-block`、`:266` `adhd-block`、`:269/:272` `adhd-reader-active` |
-| `utils/markdown.ts` **不**注入这些类名 | grep 0 命中（计划里那个"可能"排除了） |
-| `responsive.css` 对 `.adhd-*` 0 命中 | 不存在"补丁层还在命中它" |
+| `utils/markdown.ts` **不**注入这些类名                             | grep 0 命中（计划里那个"可能"排除了）                                                                                                                                                        |
+| `responsive.css` 对 `.adhd-*` 0 命中                               | 不存在"补丁层还在命中它"                                                                                                                                                                     |
 
 三条判据逐条对照 ⇒ 前两条都不成立（没有可替代的语义查询；写入点所在的
 `src/hooks/**` 不在本批允许改动的文件范围内），第三条成立 ⇒ **留全局**。
@@ -263,14 +264,14 @@ CSS Modules 返回的 Proxy 枚举出来是空的，见规范 §6。）
 
 ### 4.8.2 搬了什么（21 条，逐条可查）
 
-| 来源 | 条数 | 去向 | 判据（grep 出的文件数） |
-|---|---|---|---|
-| `learning.css` `.qa-user-bubble` `.qa-ai-card` | 2 | `pages/QA.module.css` | 只命中 `QA.tsx` |
-| `learning.css` `.upload-zone` `:hover` `-active` `-active::after` | 4 | `pages/Upload.module.css` | 只命中 `Upload.tsx` |
-| `learning.css` `.search-input-wrapper` `… input` `.search-input-icon` | 3 | `pages/NotesList.module.css` | 只命中 `NotesList.tsx` |
-| `responsive.css` 480px `.list-toolbar`、`.list-toolbar .search-input-wrapper` | 2 | `pages/NotesList.module.css` | `.list-toolbar` 这个类名**只定义在补丁层**（全项目唯一一处），存在的唯一目的就是这两条窄屏规则 |
-| `dashboard.css` `.stat-card`(含 `::before`/`:hover`/4 变体) `.stat-number` `.stat-label` | 9 | `components/StatCard.module.css` | 被 `Dashboard.tsx` + `TodayLearn.tsx` 共用 → **先抽组件**（§4.8.3） |
-| `responsive.css` 480px `.stat-number` | 1 | `components/StatCard.module.css` | 类名进模块后，留在补丁层的选择器会永远选不中 |
+| 来源                                                                                     | 条数 | 去向                             | 判据（grep 出的文件数）                                                                        |
+| ---------------------------------------------------------------------------------------- | ---- | -------------------------------- | ---------------------------------------------------------------------------------------------- |
+| `learning.css` `.qa-user-bubble` `.qa-ai-card`                                           | 2    | `pages/QA.module.css`            | 只命中 `QA.tsx`                                                                                |
+| `learning.css` `.upload-zone` `:hover` `-active` `-active::after`                        | 4    | `pages/Upload.module.css`        | 只命中 `Upload.tsx`                                                                            |
+| `learning.css` `.search-input-wrapper` `… input` `.search-input-icon`                    | 3    | `pages/NotesList.module.css`     | 只命中 `NotesList.tsx`                                                                         |
+| `responsive.css` 480px `.list-toolbar`、`.list-toolbar .search-input-wrapper`            | 2    | `pages/NotesList.module.css`     | `.list-toolbar` 这个类名**只定义在补丁层**（全项目唯一一处），存在的唯一目的就是这两条窄屏规则 |
+| `dashboard.css` `.stat-card`(含 `::before`/`:hover`/4 变体) `.stat-number` `.stat-label` | 9    | `components/StatCard.module.css` | 被 `Dashboard.tsx` + `TodayLearn.tsx` 共用 → **先抽组件**（§4.8.3）                            |
+| `responsive.css` 480px `.stat-number`                                                    | 1    | `components/StatCard.module.css` | 类名进模块后，留在补丁层的选择器会永远选不中                                                   |
 
 差集：**21 条逐字保留 / 0 值变化 / 0 丢失**（证据 `5.6-02`）。
 动画两条：`slideUp` → `qaSlideUp`、`glowPulse` → `uploadGlowPulse`
@@ -308,10 +309,10 @@ selector 是行为的一部分，不是排版 —— 已改回后代选择器。
 同一轮里差集还报过 2 条**假**丢失，两条都是压缩器的等价改写，
 已按"逐条写明出处"的规矩补进归一化（规范 §7 第 2 条那份清单）：
 
-| 形态 | 出处（实测） |
-|---|---|
-| `border-radius: 16px 16px 4px 16px` → `border-radius:16px 16px 4px`（第 4 值省略时取第 2 值） | `.qaUserBubble`，产物 `QA-*.css` |
-| `inset: 0` → `top:0;right:0;bottom:0;left:0`（构建器按目标浏览器把简写**降级**成长写） | `.uploadZoneActive::after`，产物 `Upload-*.css` |
+| 形态                                                                                          | 出处（实测）                                    |
+| --------------------------------------------------------------------------------------------- | ----------------------------------------------- |
+| `border-radius: 16px 16px 4px 16px` → `border-radius:16px 16px 4px`（第 4 值省略时取第 2 值） | `.qaUserBubble`，产物 `QA-*.css`                |
+| `inset: 0` → `top:0;right:0;bottom:0;left:0`（构建器按目标浏览器把简写**降级**成长写）        | `.uploadZoneActive::after`，产物 `Upload-*.css` |
 
 ### 4.8.5 顺手记账：`glowPulse` 也没有样式表用户了
 
@@ -343,11 +344,11 @@ selector 是行为的一部分，不是排版 —— 已改回后代选择器。
 **结论：16 条全部是后加载的补丁层赢**（`refinements.css` 在 `main.tsx`
 第 39 行、`assessment.css` 在第 36 行）。于是：
 
-| 组 | 处理 |
-|---|---|
-| 14 条（`.quiz-question-*`） | 胜者的值随规则进 `pages/LearningAssessment.module.css`；**输的 14 条声明从 `assessment.css` 删除**（删的是永远不生效的死声明） |
+| 组                                                        | 处理                                                                                                                                                                               |
+| --------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 14 条（`.quiz-question-*`）                               | 胜者的值随规则进 `pages/LearningAssessment.module.css`；**输的 14 条声明从 `assessment.css` 删除**（删的是永远不生效的死声明）                                                     |
 | 2 条（`.card-hover:hover` 的 `transform` / `box-shadow`） | 胜者在 `refinements.css`（8 个页面在用它，按规范 §4 第 2 条**留全局**，不进模块）；**输的 2 条从 `components.css` 删除**，原地留注释说明"这两条归补丁层所有，序 12 拆它时再搬回来" |
-| 5 条（`.score-summary-number`，跨选择器覆盖） | 补丁层用 (0,2,0) 压掉单类的字号/配色/背景裁剪。**模块里故意保留两条规则**（合并会把权重从 (0,2,0) 降到 (0,1,0)，正是第三批被抓到的那种错），只删单类里被压掉的 5 条 |
+| 5 条（`.score-summary-number`，跨选择器覆盖）             | 补丁层用 (0,2,0) 压掉单类的字号/配色/背景裁剪。**模块里故意保留两条规则**（合并会把权重从 (0,2,0) 降到 (0,1,0)，正是第三批被抓到的那种错），只删单类里被压掉的 5 条                |
 
 差集工具因此新增了**第四类差异**：`resolvedConflicts`（前三是逐字保留 / 值有变化 / 丢失，
 见 §7.2）。它把"按实测胜者删掉的输家声明"从"迁移前"一侧摘掉、单独成节列出（谁赢、凭什么），
@@ -356,15 +357,15 @@ selector 是行为的一部分，不是排版 —— 已改回后代选择器。
 
 ### 4.9.2 搬了什么、留了什么（判据 = grep 出的文件数）
 
-| 组 | 规则数 | 去向 | 判据 |
-|---|---|---|---|
-| `.score-bar*` | 9 | `pages/LearningAssessment.module.css` | 只命中 `LearningAssessment.tsx` |
-| `.quiz-question-*` | 4 + `refinements` 的 9 | 同上 | 同上 |
-| `.score-summary-*` | 3 + `refinements` 的 4 | 同上 | 同上 |
-| `.knowledge-points-*` | 4 + `responsive` 的 1（480px） | 同上 | 同上；窄屏规则必须跟着类名走（雷区 2） |
-| `.assessment-header` `-title` `-subtitle` | 3 | **留 `assessment.css`** | 学习评估页 **与** `pages/projects/ProjectsHeader.tsx` |
-| `.note-select-card` `-checked` `:hover` `input[type=checkbox]` | 4 | **留 `assessment.css`** | 学习评估页 **与** `pages/projects/ProjectNotesList.tsx`；`Projects.test.tsx` 还按类名查询 |
-| `input[type="checkbox"]`（裸元素） | 1 | **留 `assessment.css`** | 规范 §4 第 1 条（没有"拥有者组件"的兜底重置） |
+| 组                                                             | 规则数                         | 去向                                  | 判据                                                                                      |
+| -------------------------------------------------------------- | ------------------------------ | ------------------------------------- | ----------------------------------------------------------------------------------------- |
+| `.score-bar*`                                                  | 9                              | `pages/LearningAssessment.module.css` | 只命中 `LearningAssessment.tsx`                                                           |
+| `.quiz-question-*`                                             | 4 + `refinements` 的 9         | 同上                                  | 同上                                                                                      |
+| `.score-summary-*`                                             | 3 + `refinements` 的 4         | 同上                                  | 同上                                                                                      |
+| `.knowledge-points-*`                                          | 4 + `responsive` 的 1（480px） | 同上                                  | 同上；窄屏规则必须跟着类名走（雷区 2）                                                    |
+| `.assessment-header` `-title` `-subtitle`                      | 3                              | **留 `assessment.css`**               | 学习评估页 **与** `pages/projects/ProjectsHeader.tsx`                                     |
+| `.note-select-card` `-checked` `:hover` `input[type=checkbox]` | 4                              | **留 `assessment.css`**               | 学习评估页 **与** `pages/projects/ProjectNotesList.tsx`；`Projects.test.tsx` 还按类名查询 |
+| `input[type="checkbox"]`（裸元素）                             | 1                              | **留 `assessment.css`**               | 规范 §4 第 1 条（没有"拥有者组件"的兜底重置）                                             |
 
 差集：**35 条逐字保留 / 0 值有变化 / 0 丢失 / 19 条已裁决删除**（证据 `5.6-02`）。
 本批**没有** `@keyframes` 要搬（这一批规则里一条 `animation` 都没有），
@@ -385,8 +386,9 @@ selector 是行为的一部分，不是排版 —— 已改回后代选择器。
 
 同一个探针跑两次：**迁移前**用 `git worktree add --detach <临时目录> HEAD`
 （只读 HEAD，不碰工作区 —— 本仓库有并行 agent，`git stash` 会搅进别人的改动）
-+ `node_modules` junction + 独立 dev server；**迁移后**跑在当前工作区，
-把前一次的 JSON 用 `route.fulfill({ path })` 喂回页面里逐属性比对。
+
+- `node_modules` junction + 独立 dev server；**迁移后**跑在当前工作区，
+  把前一次的 JSON 用 `route.fulfill({ path })` 喂回页面里逐属性比对。
 
 **16 802 条 computed 属性 → 差异 0 条**（页面内比对 + node 侧独立比对，都是 0）。
 class 属性按预期变了：**18 个元素拿到哈希类名**（模块生效），
@@ -403,13 +405,13 @@ class 属性按预期变了：**18 个元素拿到哈希类名**（模块生效�
 
 ### 4.10.1 逐批清单
 
-| 批次 | 搬了多少条规则 | 去向 | 随行的响应式规则 | 差集 |
-|---|---|---|---|---|
-| **第五批（序 8）** | 5（`components.css` 的页面级挂点） | `.note-detail-*` → `pages/notedetail/NoteDetailHeader.module.css`；`.note-list-*` → `pages/NotesList.module.css`；`.edit-split` → `pages/notedetail/EditSplitView.module.css` | `responsive.css` 768px 档 7 条 + 480px 档 1 条 | **13/0/0** |
-| **第六批（序 9）** | 23（`layout.css` 的侧边栏整节 + App 骨架） | `components/Sidebar.module.css`（20 个类名，含 `body.sidebarOpenLock`）、`App.module.css`（3 个） | 768px 档 11 条 + 480px 档 1 条 + `:root` 的 `--page-pad-y-*`（4 条声明） | **53/0/0** |
-| **第七批（序 10）** | 60（`graph.css` 整份） | `components/graph/Graph.module.css`（47 个类名，整个功能一份模块） | 768px 档 14 条 + 480px 档 2 条 | **71/0/0** |
-| **第八批（序 12）** | 7 条规则进模块 + **36 条声明搬家** | `EditSplitView.module.css`（`.markdown-editor` / `.edit-toolbar`）；`components.css`（`.card-hover*` / `.btn:disabled*` / `.card` 窄屏 / 5 个预留类）；`learning.css`（`.filter-pill::after` 等 6 条） | 随规则走 | **7/0/0 + 13 条"实测从未生效"的规则删除** |
-| **第九批（序 13）** | **28 条声明搬家**（没有任何类名进模块） | `markdown.css`（`.markdown-body` 一整组 10 条规则）；`components.css`（`.btn` / `.btn-ghost` / `.card` / `.page-header-row` / `.heading-serif` / 裸元素重置）；`learning.css`（`.filter-pill` / `.segment-btn`） | — | **补丁层清空**（`responsive.css` 解析出 0 条规则） |
+| 批次                | 搬了多少条规则                             | 去向                                                                                                                                                                                                             | 随行的响应式规则                                                         | 差集                                               |
+| ------------------- | ------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------ | -------------------------------------------------- |
+| **第五批（序 8）**  | 5（`components.css` 的页面级挂点）         | `.note-detail-*` → `pages/notedetail/NoteDetailHeader.module.css`；`.note-list-*` → `pages/NotesList.module.css`；`.edit-split` → `pages/notedetail/EditSplitView.module.css`                                    | `responsive.css` 768px 档 7 条 + 480px 档 1 条                           | **13/0/0**                                         |
+| **第六批（序 9）**  | 23（`layout.css` 的侧边栏整节 + App 骨架） | `components/Sidebar.module.css`（20 个类名，含 `body.sidebarOpenLock`）、`App.module.css`（3 个）                                                                                                                | 768px 档 11 条 + 480px 档 1 条 + `:root` 的 `--page-pad-y-*`（4 条声明） | **53/0/0**                                         |
+| **第七批（序 10）** | 60（`graph.css` 整份）                     | `components/graph/Graph.module.css`（47 个类名，整个功能一份模块）                                                                                                                                               | 768px 档 14 条 + 480px 档 2 条                                           | **71/0/0**                                         |
+| **第八批（序 12）** | 7 条规则进模块 + **36 条声明搬家**         | `EditSplitView.module.css`（`.markdown-editor` / `.edit-toolbar`）；`components.css`（`.card-hover*` / `.btn:disabled*` / `.card` 窄屏 / 5 个预留类）；`learning.css`（`.filter-pill::after` 等 6 条）           | 随规则走                                                                 | **7/0/0 + 13 条"实测从未生效"的规则删除**          |
+| **第九批（序 13）** | **28 条声明搬家**（没有任何类名进模块）    | `markdown.css`（`.markdown-body` 一整组 10 条规则）；`components.css`（`.btn` / `.btn-ghost` / `.card` / `.page-header-row` / `.heading-serif` / 裸元素重置）；`learning.css`（`.filter-pill` / `.segment-btn`） | —                                                                        | **补丁层清空**（`responsive.css` 解析出 0 条规则） |
 
 ### 4.10.2 本轮的五个新发现（都进了雷区表与规范）
 
@@ -440,18 +442,19 @@ class 属性按预期变了：**18 个元素拿到哈希类名**（模块生效�
 
 ### 4.10.3 测试改动（本轮两处 + 一处 owner 跟着搬）
 
-| 文件 | 改动 | 理由 |
-|---|---|---|
-| `App.test.tsx`（4 条用例） | `'sidebar-mobile-open'` / `'.sidebar-overlay'` / `'sidebar-open-lock'` → **语义断言 + 模块导出**：抽屉开合一律先断言汉堡按钮的 `aria-expanded`（用户与读屏能感知的同一份状态），遮罩与 body 锁这两个"没有 ARIA 等价物"的改用 `import sidebarStyles` | 类名进模块后被哈希，字面量查询必然落空。**没有**为了测试把类名留在全局 —— 那会让该类的窄屏规则永远无法随组件搬走（雷区 2） |
-| `Sidebar.test.tsx`（6 处） | `.sidebar-overlay` / `sidebar-open-lock` / `sidebar-item-active` / `sidebar-item-action` / `sidebar-item-row` → `styles.*`（结构性判据，无语义替代） | 同上；`getByRole` 本来就是这个文件的写法，能语义化的地方一处没动 |
-| `KnowledgeGraph.test.tsx`（5 处） | `.graph-panel` / `.graph-suggestion-card` / `.graph-stats-bar-row` / `.graph-search-result-item` → `graphStyles.*` | 同上。搜索框本来就是 `getByPlaceholderText('搜索卡片...')`（语义查询） |
-| `styles/mobile-input-font-size.test.ts` | 图谱搜索框的 `owner` 从 `graph.css` 改成 `components/graph/Graph.module.css` + 加 `moduleClassName` | **收紧而非放宽**：不跟着搬的话，输入框的 `font-size` 一进模块，护栏就再也看不见它（"静默护栏比测试红更危险"） |
+| 文件                                    | 改动                                                                                                                                                                                                                                                | 理由                                                                                                                       |
+| --------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
+| `App.test.tsx`（4 条用例）              | `'sidebar-mobile-open'` / `'.sidebar-overlay'` / `'sidebar-open-lock'` → **语义断言 + 模块导出**：抽屉开合一律先断言汉堡按钮的 `aria-expanded`（用户与读屏能感知的同一份状态），遮罩与 body 锁这两个"没有 ARIA 等价物"的改用 `import sidebarStyles` | 类名进模块后被哈希，字面量查询必然落空。**没有**为了测试把类名留在全局 —— 那会让该类的窄屏规则永远无法随组件搬走（雷区 2） |
+| `Sidebar.test.tsx`（6 处）              | `.sidebar-overlay` / `sidebar-open-lock` / `sidebar-item-active` / `sidebar-item-action` / `sidebar-item-row` → `styles.*`（结构性判据，无语义替代）                                                                                                | 同上；`getByRole` 本来就是这个文件的写法，能语义化的地方一处没动                                                           |
+| `KnowledgeGraph.test.tsx`（5 处）       | `.graph-panel` / `.graph-suggestion-card` / `.graph-stats-bar-row` / `.graph-search-result-item` → `graphStyles.*`                                                                                                                                  | 同上。搜索框本来就是 `getByPlaceholderText('搜索卡片...')`（语义查询）                                                     |
+| `styles/mobile-input-font-size.test.ts` | 图谱搜索框的 `owner` 从 `graph.css` 改成 `components/graph/Graph.module.css` + 加 `moduleClassName`                                                                                                                                                 | **收紧而非放宽**：不跟着搬的话，输入框的 `font-size` 一进模块，护栏就再也看不见它（"静默护栏比测试红更危险"）              |
 
 ### 4.10.4 渲染"没变"是怎么证的（本轮最强的一份证据）
 
 同一个探针跑两次：**迁移前**用 `git worktree add --detach <临时目录> HEAD`（只读 HEAD）
-+ `node_modules` junction + **独立 vite 缓存目录**起 dev server；**迁移后**跑在当前工作区，
-把上一次的 JSON 用 `route.fulfill({ path })` 喂回页面逐属性比对。
+
+- `node_modules` junction + **独立 vite 缓存目录**起 dev server；**迁移后**跑在当前工作区，
+  把上一次的 JSON 用 `route.fulfill({ path })` 喂回页面逐属性比对。
 
 **10 个场景 / 56 个样本 × 54 条 computed 属性 = 3 024 条值，未声明的差异 0 条**；
 唯一一条差异是**已声明**的动画改名（`fadeIn` → `sidebarOverlayFadeIn`，动画体逐字复制、
@@ -468,13 +471,13 @@ class 属性按预期变了：**18 个元素拿到哈希类名**（模块生效�
 第三批判"停"时把话说得很清楚：**除非把 `src/hooks/useAdhdReader.ts` 纳入某一批的
 改动范围**（§4.8.1）。人类批准之后，这一批就只做这一件事：
 
-| 项 | 内容 |
-|---|---|
-| 来源 | `src/styles/markdown.css` 的 5 条 `.adhd-*` 规则（第三批"停"的那一组） |
-| 去向 | `src/hooks/useAdhdReader.module.css`（**hook 自己的目录**，不是某个页面的模块） |
-| 类名 | `adhd-reader-active` → `styles.adhdReaderActive`、`adhd-block` → `styles.adhdBlock`、`adhd-current-block` → `styles.adhdCurrentBlock`、`adhd-line-marker` → `styles.adhdLineMarker` |
-| 写入点 | `useAdhdReader.ts` 共 **8 处**（`:47` / `:176` / `:227` / `:228` / `:277` / `:280` / `:283` / `:285`），改完全部走模块导出 |
-| 差集 | **逐字保留 5 / 值有变化 0 / 丢失 0** |
+| 项     | 内容                                                                                                                                                                                |
+| ------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 来源   | `src/styles/markdown.css` 的 5 条 `.adhd-*` 规则（第三批"停"的那一组）                                                                                                              |
+| 去向   | `src/hooks/useAdhdReader.module.css`（**hook 自己的目录**，不是某个页面的模块）                                                                                                     |
+| 类名   | `adhd-reader-active` → `styles.adhdReaderActive`、`adhd-block` → `styles.adhdBlock`、`adhd-current-block` → `styles.adhdCurrentBlock`、`adhd-line-marker` → `styles.adhdLineMarker` |
+| 写入点 | `useAdhdReader.ts` 共 **8 处**（`:47` / `:176` / `:227` / `:228` / `:277` / `:280` / `:283` / `:285`），改完全部走模块导出                                                          |
+| 差集   | **逐字保留 5 / 值有变化 0 / 丢失 0**                                                                                                                                                |
 
 第三批那三条理由的现状：**①**"改成语义查询"仍然不行（这些类名是给 `marked`
 生成的块打标记的唯一手段）—— 所以走的是第 ② 条；**②**"从模块导出常量"当年被判不行，
@@ -531,15 +534,15 @@ class 属性按预期变了：**18 个元素拿到哈希类名**（模块生效�
    行内 `style`（渐变模糊与标记条定位）逐字相同。
 
 > ⚠️ **顺手发现的既有红灯（不是本批引入的）**：跑基线时差集退出 **1**，
-   三批各报 1 条 `cursor` "丢失" —— 查下去是 **5.9 无障碍收尾轮**
-   （commit `0986102`，F-09 / F-37）**主动删掉**的三条 `cursor: pointer`
-   （`.dashboard-review-card` / `.note-list-item` / `.graph-legend-item`：
-   卡片改成"盒子 + 真按钮"之后，卡片上的手型光标是"看起来能点、点了没反应"的假信号）。
-   删除发生在迁移**之后**，机制上长得和"丢失"一模一样，而当初没人登记它。
-   已按本工具的既有机制在三批的 `resolvedConflicts` 里逐条登记
-   （`winner` / `evidence` 写明了"不是冲突输赢，是无障碍修复主动删的"），
-   差集回到 **丢失 0**。**这类"迁移之后的删除"以后要记得登记**：
-   不登记不会静默通过，但会让整份证据一直红着。
+> 三批各报 1 条 `cursor` "丢失" —— 查下去是 **5.9 无障碍收尾轮**
+> （commit `0986102`，F-09 / F-37）**主动删掉**的三条 `cursor: pointer`
+> （`.dashboard-review-card` / `.note-list-item` / `.graph-legend-item`：
+> 卡片改成"盒子 + 真按钮"之后，卡片上的手型光标是"看起来能点、点了没反应"的假信号）。
+> 删除发生在迁移**之后**，机制上长得和"丢失"一模一样，而当初没人登记它。
+> 已按本工具的既有机制在三批的 `resolvedConflicts` 里逐条登记
+> （`winner` / `evidence` 写明了"不是冲突输赢，是无障碍修复主动删的"），
+> 差集回到 **丢失 0**。**这类"迁移之后的删除"以后要记得登记**：
+> 不登记不会静默通过，但会让整份证据一直红着。
 
 ## 5. 雷区（按危险程度，★ = 第一批新发现）
 
@@ -563,11 +566,11 @@ class 属性按预期变了：**18 个元素拿到哈希类名**（模块生效�
    第三批的 `QA.module.css`（`qaSlideUp`）/ `Upload.module.css`
    （`uploadGlowPulse`）同理。
    第二批**没有**需要搬的动画：`.ask-ai-*` / `.selection-menu` 里一条 `animation` 都没有。
-8. **★ 模块的 CSS 与全局样式表的先后** —— 详见 §5 下方说明，**已根治**。
-2. **`responsive.css` 与 `layout.css` / `graph.css` 是同一批类名的两半。**
+2. **★ 模块的 CSS 与全局样式表的先后** —— 详见 §5 下方说明，**已根治**。
+3. **`responsive.css` 与 `layout.css` / `graph.css` 是同一批类名的两半。**
    拆任何一半，另一半立刻静默失效。必须整批一起动，并同步改
    `App.test.tsx` / `Sidebar.test.tsx` 里按类名查询的断言。
-3. **★ `assessment.css` × `refinements.css` 的打架 —— 第四批已裁决（裁决方法本身要留下）**：
+4. **★ `assessment.css` × `refinements.css` 的打架 —— 第四批已裁决（裁决方法本身要留下）**：
    `.quiz-question-card` / `.quiz-question-number` / `.quiz-question-text`
    共 **14 条属性冲突**，`.card-hover:hover` 另 2 条。两个文件都后加载覆盖前者、
    权重相同，所以"哪套生效"**只取决于 `main.tsx` 的导入顺序** ——
@@ -613,23 +616,24 @@ class 属性按预期变了：**18 个元素拿到哈希类名**（模块生效�
    输的声明删除。`.card-hover` 因为被 8 个页面使用（规范 §4 第 2 条）**没有**进模块，
    胜者暂时留在补丁层，输的两条已从 `components.css` 删掉（序 12 拆它时再把值收口）。
    逐条表：证据 `5.6-09`；搬迁差集：证据 `5.6-02`。
-4. **`refinements.css` 用内联样式字符串当选择器**（计划 F-18）：
+
+5. **`refinements.css` 用内联样式字符串当选择器**（计划 F-18）：
    `[style*="rgba(0,0,0,0.5)"]` 命中 4 个组件的确认弹窗，
    浏览器把 `rgba(0,0,0,0.5)` 重新序列化成 `rgba(0, 0, 0, 0.5)` 就整块失效。
    迁移时应当**消灭这种选择器**（给弹窗一个真正的类），不是搬走它。
-5. **`components.css` 的 `.container`** 被 `useReviewKeyboard.test.tsx` 按类名查询；
+6. **`components.css` 的 `.container`** 被 `useReviewKeyboard.test.tsx` 按类名查询；
    `.sidebar*` 被 `App.test.tsx` / `Sidebar.test.tsx` 查询 ——
    迁移时必须同步改测试（优先改成语义查询）。
-6. **`mobile-input-font-size.test.ts` 会拒绝任何新增 / 删除的 `src/styles/*.css`。**
+7. **`mobile-input-font-size.test.ts` 会拒绝任何新增 / 删除的 `src/styles/*.css`。**
    它断言该目录每个样式表都被 `main.tsx` 导入。所以
    ①模块文件只能放组件目录，②令牌只能加在 `base.css`，
    ③**搬空的样式表也不能删文件**（第一批的 `auth.css` / `cleaning.css` /
    `diff.css` 就是三个只剩注释的文件）。
-7. **`markdown-extras.css` 在 `responsive.css` 之后加载** —— 这个顺序本身被
+8. **`markdown-extras.css` 在 `responsive.css` 之后加载** —— 这个顺序本身被
    `mobile-input-font-size.test.ts` 断言（防止 `.ask-ai-input` 的窄屏兜底
    被压掉）。迁移时若允许组件 CSS 按需插入 `<head>`，这条断言的前提
    （"级联顺序 = main.tsx 的导入顺序"）就需要重新审视。
-8. **★ 模块的 CSS 与全局样式表的先后 —— 已根治（重排 `main.tsx`）。**
+9. **★ 模块的 CSS 与全局样式表的先后 —— 已根治（重排 `main.tsx`）。**
    第一批实测：Vite 按模块图顺序产出 CSS，而 `main.tsx` 原来第 4 行就
    `import App`、样式表第 7 行之后才引入 —— **静态引入的组件，其模块 CSS
    排在全部全局样式表之前**（实测字节位置：`Auth.module.css` = 1、
@@ -648,16 +652,17 @@ class 属性按预期变了：**18 个元素拿到哈希类名**（模块生效�
 
    ⚠️ **懒加载**的页面/组件本来就不受影响（模块 CSS 自成 chunk、在
    `index.css` 之后注入），所以不要无脑加 `:global()`。
-9. **★ 产物里按类名做正则匹配，必须先剥哈希。**
-   哈希分隔符是 `_`，属于 `\w`，所以 `\._?authSubmit(?![\w-])` 对
-   `._authSubmit_1hcab_41` **一条都匹配不上**。第一批的"级联次序"检查
-   第一次跑起来就是这样**假通过**的。
-10. **★ 压缩器的等价改写会伪装成"值有变化"。**
-   `rgba(255,255,255,.92)` → `#ffffffeb`、`#fffc` ↔ `#ffffffcc`、
-   `color: white` → `#fff`、`::after` → `:after`、`content: ""` → `content: ''`。
-   差集脚本逐条归一化并写明出处（不归一化会有 6 条假警报把真变化淹掉）。
-   另有 `-webkit-user-select` 这类**构建器注入**的声明：加法而非丢失，单独列出。
-11. **★ 不要用 `HEAD~N` 记"迁移前"**（第二批踩到）。
+
+10. **★ 产物里按类名做正则匹配，必须先剥哈希。**
+    哈希分隔符是 `_`，属于 `\w`，所以 `\._?authSubmit(?![\w-])` 对
+    `._authSubmit_1hcab_41` **一条都匹配不上**。第一批的"级联次序"检查
+    第一次跑起来就是这样**假通过**的。
+11. **★ 压缩器的等价改写会伪装成"值有变化"。**
+    `rgba(255,255,255,.92)` → `#ffffffeb`、`#fffc` ↔ `#ffffffcc`、
+    `color: white` → `#fff`、`::after` → `:after`、`content: ""` → `content: ''`。
+    差集脚本逐条归一化并写明出处（不归一化会有 6 条假警报把真变化淹掉）。
+    另有 `-webkit-user-select` 这类**构建器注入**的声明：加法而非丢失，单独列出。
+12. **★ 不要用 `HEAD~N` 记"迁移前"**（第二批踩到）。
     本项目多个 agent 并行改同一个仓库：第二批期间另一个 agent 提交了一个
     **后端**改动，HEAD 往前挪一位，写死的 `HEAD~1` / `HEAD~2` 集体指错，
     三个批次的"迁移前"全指向了迁移之后的版本。
@@ -665,8 +670,8 @@ class 属性按预期变了：**18 个元素拿到哈希类名**（模块生效�
     但每来一个无关提交就要重算一遍。现在两个脚本都**按内容**定位：
     从 HEAD 往回找第一个"还含有这批老类名"的提交
     （`lib/css-parse.mjs` 的 `findRecentRev`），与提交顺序完全解耦。
-12. **★ 跨属性竞争（简写 vs 长写）现有脚本全都看不见（第三批发现）。**
-    实例：`QA.tsx` 的 AI 卡片是 `` className={`card ${styles.qaAiCard}`} ``，
+13. **★ 跨属性竞争（简写 vs 长写）现有脚本全都看不见（第三批发现）。**
+    实例：`QA.tsx` 的 AI 卡片是 ``className={`card ${styles.qaAiCard}`}``，
     全局 `.card` 写 `border: 1px solid …`（**简写**，会展开出
     `border-left-*` 三条长写），模块 `.qaAiCard` 写
     `border-left: 3px solid var(--color-accent)`（**长写**）。两条权重同为
@@ -711,7 +716,8 @@ class 属性按预期变了：**18 个元素拿到哈希类名**（模块生效�
     > 而 `.card-hover:hover` 那种"跨文件同权重"由 `verify-built-css.mjs`
     > 的冲突统计直接报出来（`TOUCHED_BY_THIS_MIGRATION` 一旦包含该文件，
     > 它就必须归零）。
-13. **★ 压缩器的两种新等价改写（第三批实测，已进差集归一化）。**
+
+14. **★ 压缩器的两种新等价改写（第三批实测，已进差集归一化）。**
     不补的话它们会伪装成"丢失"，把真变化淹掉 —— 第三批同一轮里正好
     真假各一条（§4.8.4）：
     - `border-radius: 16px 16px 4px 16px` → `border-radius:16px 16px 4px`
@@ -720,7 +726,7 @@ class 属性按预期变了：**18 个元素拿到哈希类名**（模块生效�
       （构建器按目标浏览器把简写**降级**成长写；这是**声明级**改写，
       所以在 `canonDecls` 里展开，不是 `canonValue`）。
 
-14. **★ 压缩器还会"合并"与"去空格"，两者都会伪装成丢失（第五~九批实测）。**
+15. **★ 压缩器还会"合并"与"去空格"，两者都会伪装成丢失（第五~九批实测）。**
     - **合并相邻的同声明规则**：`Graph.module.css` 的
       `.graphToolbar{flex-wrap:wrap;row-gap:var(--space-xs)}` 与
       `.graphToolbarLeft,.graphToolbarRight{同样两条}` 在产物里合成
@@ -731,28 +737,28 @@ class 属性按预期变了：**18 个元素拿到哈希类名**（模块生效�
     - **选择器组里逗号后的空格被压掉**：`neutralSelector` 现在把 `\s*,\s*` 归一到 `,`
       （逗号两侧空格在 CSS 里无语义）。
 
-15. **★ 属性选择器命中的是"序列化后的内联样式"，不是源码里的写法。**
+16. **★ 属性选择器命中的是"序列化后的内联样式"，不是源码里的写法。**
     `[style*="rgba(0,0,0,0.5)"]` **命中 0 个元素**：React 走 CSSOM 赋内联值，
     浏览器把颜色重新序列化成 `rgba(0, 0, 0, 0.5)`（逗号后带空格）。
     `refinements.css` 的 12 条 + `responsive.css` 的 1 条因此**从未生效**（迁移前就如此）。
     真 Chromium 实测输出见证据 `5.6-12`。**教训**：任何靠 `style` 属性做匹配的选择器
     都必须先在真浏览器里量一次"到底命中了几个元素"，而不是读源码推断。
 
-16. **★ 没有任何 tsx import 的模块文件不会进产物（第七批实测）。**
+17. **★ 没有任何 tsx import 的模块文件不会进产物（第七批实测）。**
     `.link-modal` / `.material-list-item*` / `.type-badge*` 这 5 个类**零引用**；
     把它们（连同一个新建的 `LinkManagerModal.module.css`）当"按归属搬家"处理时，
     Vite 根本不会编译那个模块 ⇒ 规则从产物里消失，差集当场报 **6 条丢失**。
     结论：零引用的类**只能留全局**（或先给它们一个真正的挂载点）；
     "搬到归属模块"这个动作的前提是**那个模块被 import**。
 
-17. **★ 模块之间"同权重、同文件、靠先后"的竞争，三道检查全都看不见（第六批）。**
+18. **★ 模块之间"同权重、同文件、靠先后"的竞争，三道检查全都看不见（第六批）。**
     实例：`Sidebar.module.css` 的 768px 块里 `.sidebarMobileOpen { transform: translateX(0) }`
     必须排在 `.sidebar, .sidebarCollapsed { transform: translateX(-100%) }` **之后**；
     顺序反了抽屉再也滑不出来，而规则清单、冲突统计、动画检查都不会响。
     为此新增 `verify-built-css.mjs` 的 **`ORDER_PAIRS`**（`CASCADE_PAIRS` 只覆盖
     "全局类 × 模块类"）。已登记两条：抽屉开合、图谱按钮的 active+hover 态。
 
-18. **★ 探针（真浏览器对账）自身的两个坑（第五~九批实测）。**
+19. **★ 探针（真浏览器对账）自身的两个坑（第五~九批实测）。**
     - 选择器要同时命中"迁移前 kebab"与"迁移后 camelCase 哈希"，**拼后代选择器时必须
       用 `:is()` 包住整个备选列表**：`[class~="a"],[class*="b_"] .btn` 是**两个**选择器，
       第一个会把容器 div 自己匹配走（实测 26 条属性差异全是假的）。
@@ -765,7 +771,7 @@ class 属性按预期变了：**18 个元素拿到哈希类名**（模块生效�
       `git worktree remove --force` 会顺着它把**工作区**的 `node_modules` 删空 ——
       **见雷区 21**（那一条里还给了不需要 junction 的推荐做法）。
 
-19. **★ 压缩器还会压掉组合器两侧的空白（序 6 收尾轮实测，已进差集归一化）。**
+20. **★ 压缩器还会压掉组合器两侧的空白（序 6 收尾轮实测，已进差集归一化）。**
     源码 `.markdown-body.adhd-reader-active > .adhd-block` 在产物里是
     `._adhdReaderActive_h>._adhdBlock_h`。`neutralSelector` 原来只归一了逗号两侧的
     空格（雷区 14 第二条），于是**本仓库第一次迁移带子组合器的规则**时，
@@ -774,7 +780,7 @@ class 属性按预期变了：**18 个元素拿到哈希类名**（模块生效�
     ⚠️ 归一化**不会**把选择器写错这件事一起抹平：第三批那条真错
     （后代选择器被写成单类，权重 (0,2,0)→(0,1,0)）该报还是报。
 
-20. **★ "迁移之后的删除"必须补登记，否则证据会一直红着（序 6 收尾轮实测）。**
+21. **★ "迁移之后的删除"必须补登记，否则证据会一直红着（序 6 收尾轮实测）。**
     5.9 无障碍收尾轮（commit `0986102`）主动删掉了三条 `cursor: pointer`
     （`.dashboard-review-card` / `.note-list-item` / `.graph-legend-item`）。
     删除发生在迁移**之后**，而差集是按"迁移前有、迁移后没有"判丢失的 ——
@@ -784,14 +790,14 @@ class 属性按预期变了：**18 个元素拿到哈希类名**（模块生效�
     **教训**：改了某条已迁移规则的声明时，除了改代码，还要想一想
     "这条声明在差集的哪一批里"。
 
-21. **★★★ `git worktree remove --force` 会顺着 `node_modules` junction 把工作区的
+22. **★★★ `git worktree remove --force` 会顺着 `node_modules` junction 把工作区的
     `node_modules` 删空（序 6 收尾轮实测踩到）。**
     这是本文件里**唯一一条会损坏工作区、而且当场不报错**的雷区，所以写全。
 
     - **触发条件**：探针配方（雷区 3 第 4 步、雷区 18）要求给 worktree 建一个
       `node_modules` junction 指回工作区。收尾时执行
       `git worktree remove --force <worktree>` —— git 把 junction 当**普通目录**递归删除，
-      删掉的是 junction **指向的目标内容**。实测结果：`D:\engramnote\frontend\node_modules`
+      删掉的是 junction **指向的目标内容**。实测结果：`<REPO>\frontend\node_modules`
       变成空目录（0 个条目，连 `.bin` 都没有）；源码、`package-lock.json`、
       git 跟踪的文件**都没受影响**，所以 `git status` 一切正常。
     - **为什么极易做错**：junction 在资源管理器、`git status`、`Test-Path` 眼里都长得像普通目录；
@@ -808,7 +814,7 @@ class 属性按预期变了：**18 个元素拿到哈希类名**（模块生效�
       # ② 此时 worktree 里已经没有链接，可以安全递归删除
       git worktree remove --force <worktree>
       # ③ 断言（5 秒，能当场抓住这条雷；不写这条断言就等于把风险留给下一次构建）
-      (Get-ChildItem D:\engramnote\frontend\node_modules | Measure-Object).Count   # ≫ 0
+      (Get-ChildItem <REPO>\frontend\node_modules | Measure-Object).Count   # ≫ 0
       ```
     - **✅ 推荐做法：压根不要建 junction —— 改成给产物拍快照。**
       "渲染没变"要比的是**两个产物**，而"之前"那一份可以在改动**之前**就留下（已实测）：
@@ -836,22 +842,22 @@ class 属性按预期变了：**18 个元素拿到哈希类名**（模块生效�
 
 ## 6. 证据（四轮 / 全部批次）
 
-| 证据 | 文件 | 结论 |
-|---|---|---|
-| 试点：迁移前清单 | `migration-evidence/5.6-01-before-*.md` | `learning.css` 5 条 + `responsive.css` 2 条 |
-| 第一批：迁移前清单 | `migration-evidence/5.6-04-before-batch1.md` | 5 个样式表共 60 条 |
-| 第二批：迁移前清单 | `migration-evidence/5.6-05-before-batch2.md` | `markdown-extras.css` 20 条 |
-| 第三批：迁移前清单 | `migration-evidence/5.6-06-before-batch3.md` | `learning.css` 9 条 + `responsive.css` 3 条 + `dashboard.css` 7 条 |
-| 第三批的"停" | `migration-evidence/5.6-07-markdown-adhd-stayed-global.md` | `markdown.css` 的 5 条 `.adhd-*` 规则原文 + 判据对照（**第三批当时没搬它**；文件头已注明这是历史结论，收尾见 `5.6-14`） |
-| 序 6 收尾：最后一处"停"被收掉 | `migration-evidence/5.6-14-adhd-moved-to-module.md` | 5 条 `.adhd-*` 规则 → `src/hooks/useAdhdReader.module.css`；4 个类名的**全部写入点**（8 处）逐处枚举 + 改法；三条理由的现状；差集 **5/0/0**；产物标记 5/3/2/1、kebab 退休类名 0；真 Chromium **4 328 条 computed 属性差异 0 条** |
-| 第四批：迁移前清单 | `migration-evidence/5.6-08-before-batch4.md` | `assessment.css` 20 条 + `refinements.css` 14 条（= 冲突胜者）+ `responsive.css` 1 条 |
-| 第四批：冲突裁决 | `migration-evidence/5.6-09-conflict-resolution.md` | 16 条属性的**实测胜者**逐条表 + "渲染没变"的 16 802 条属性对账 |
-| 规则清单差集 | `migration-evidence/5.6-02-rule-diff.md` | 试点 **7/0/0**；第一批 **60/0/0**；第二批 **20/0/0**；第三批 **21/0/0**；第四批 **35/0/0 + 19 条已裁决删除**；第五批 **13/0/0**；第六批 **53/0/0**；第七批 **71/0/0**；第八批 **7/0/0 + 13 条实测从未生效的规则删除**；第九批 **补丁层清空**（逐条搬家 28 条声明）；**序 6 收尾 5/0/0**。全部批次**丢失 0**；动画绑定全部自洽；动画体 6 条全部一致。<br>⚠️ 另有 **3 条"已声明删除"**（第一批 / 第五批 / 第七批各一条）：它们是 **5.9 无障碍收尾轮主动删掉的** `cursor: pointer`（`.dashboard-review-card` / `.note-list-item` / `.graph-legend-item`），**不是冲突输家，也不是丢失** —— 卡片从 `div[role="button"]` 改成"盒子 + 真控件"之后，卡片上的手型光标成了"看起来能点、点了没反应"的假信号。删除发生在迁移**之后**、当时没有登记，于是差集从那时起一直报"丢失 1"（**这是"迁移之后的删除必须补登记"的实例，见雷区 20**）。**责任人与依据**：commit **`0986102`**（5.9 收尾），问题编号 **F-09**（Dashboard 复习卡）/ **F-37**（笔记列表项、图谱图例），原地注释与完整记录见 `frontend/docs/a11y-audit.md` §11 与 §4.11.4。**不要把它当成一次未解释的丢失重新立案。** |
-| 产物 CSS 校验 | `migration-evidence/5.6-03-built-css.md` | 悬空动画 **0**；改动范围内冲突 **0**（迁移前既有的 16 条也已在第四批清成 0）；级联得主正确（`CASCADE_PAIRS` + 新增的 `ORDER_PAIRS`）；**167 个退休类名在产物中 0 次**；切片标记全部命中。**收尾轮又加了三项**：跨媒体查询覆盖战（68 对候选 / 1 条已登记 / 0 条未登记）、简写 vs 长写（同选择器 24 条 + 跨选择器 11 条，全部已登记）、收尾轮死代码清理的三向自检（**21/21**）与"产物里没有死动画"（13 个 `@keyframes` = 12 个有引用 + 1 个登记的"仅行内使用"、死动画 **0**） |
-| 收尾轮：死代码清理 | `migration-evidence/5.6-13-dead-css-cleanup.md` | 21 个登记条目 = **14 条零引用规则 + 9 个没有用户的 `@keyframes` + 1 个零读者令牌**；每一条都有"TSX/TS grep 0 处 + 运行时拼类名 0 处 + 产物 0 次"三类证据，以及"迁移前那个文件里确实有它（按内容定位修订）"的机器自检 |
-| 序 8/9/10 的迁移前清单 | `migration-evidence/5.6-10-before-batches-8-9-10.md` | components 挂点 / 侧边栏+App 骨架 / 图谱，每一组都同时列出"全局样式表那半"与"`responsive.css` 那半" |
-| 序 12/13 + 补丁层清空审计 | `migration-evidence/5.6-11-before-batches-12-13-and-empty-patch-layers.md` | `refinements.css` 38 条 = 25 条逐字在工作区找到 + 13 条实测删除 + **0 条静默丢失**；`responsive.css` 59 条 = 56 + 3（`:root` 两条随元素走 / 1 条属性选择器删除）+ **0 条静默丢失** |
-| 序 8~13 的渲染对账 | `migration-evidence/5.6-12-rendered-unchanged-probe.md` | 真 Chromium，10 个场景 × 56 个样本 × 54 条 computed 属性 = **3 024 条值，未声明差异 0 条**；唯一差异是已声明的动画改名；顺带实测 `[style*="rgba(0,0,0,0.5)"]` 命中 **0** 个元素 |
+| 证据                          | 文件                                                                       | 结论                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| ----------------------------- | -------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 试点：迁移前清单              | `migration-evidence/5.6-01-before-*.md`                                    | `learning.css` 5 条 + `responsive.css` 2 条                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| 第一批：迁移前清单            | `migration-evidence/5.6-04-before-batch1.md`                               | 5 个样式表共 60 条                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| 第二批：迁移前清单            | `migration-evidence/5.6-05-before-batch2.md`                               | `markdown-extras.css` 20 条                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| 第三批：迁移前清单            | `migration-evidence/5.6-06-before-batch3.md`                               | `learning.css` 9 条 + `responsive.css` 3 条 + `dashboard.css` 7 条                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| 第三批的"停"                  | `migration-evidence/5.6-07-markdown-adhd-stayed-global.md`                 | `markdown.css` 的 5 条 `.adhd-*` 规则原文 + 判据对照（**第三批当时没搬它**；文件头已注明这是历史结论，收尾见 `5.6-14`）                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| 序 6 收尾：最后一处"停"被收掉 | `migration-evidence/5.6-14-adhd-moved-to-module.md`                        | 5 条 `.adhd-*` 规则 → `src/hooks/useAdhdReader.module.css`；4 个类名的**全部写入点**（8 处）逐处枚举 + 改法；三条理由的现状；差集 **5/0/0**；产物标记 5/3/2/1、kebab 退休类名 0；真 Chromium **4 328 条 computed 属性差异 0 条**                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| 第四批：迁移前清单            | `migration-evidence/5.6-08-before-batch4.md`                               | `assessment.css` 20 条 + `refinements.css` 14 条（= 冲突胜者）+ `responsive.css` 1 条                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| 第四批：冲突裁决              | `migration-evidence/5.6-09-conflict-resolution.md`                         | 16 条属性的**实测胜者**逐条表 + "渲染没变"的 16 802 条属性对账                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| 规则清单差集                  | `migration-evidence/5.6-02-rule-diff.md`                                   | 试点 **7/0/0**；第一批 **60/0/0**；第二批 **20/0/0**；第三批 **21/0/0**；第四批 **35/0/0 + 19 条已裁决删除**；第五批 **13/0/0**；第六批 **53/0/0**；第七批 **71/0/0**；第八批 **7/0/0 + 13 条实测从未生效的规则删除**；第九批 **补丁层清空**（逐条搬家 28 条声明）；**序 6 收尾 5/0/0**。全部批次**丢失 0**；动画绑定全部自洽；动画体 6 条全部一致。<br>⚠️ 另有 **3 条"已声明删除"**（第一批 / 第五批 / 第七批各一条）：它们是 **5.9 无障碍收尾轮主动删掉的** `cursor: pointer`（`.dashboard-review-card` / `.note-list-item` / `.graph-legend-item`），**不是冲突输家，也不是丢失** —— 卡片从 `div[role="button"]` 改成"盒子 + 真控件"之后，卡片上的手型光标成了"看起来能点、点了没反应"的假信号。删除发生在迁移**之后**、当时没有登记，于是差集从那时起一直报"丢失 1"（**这是"迁移之后的删除必须补登记"的实例，见雷区 20**）。**责任人与依据**：commit **`0986102`**（5.9 收尾），问题编号 **F-09**（Dashboard 复习卡）/ **F-37**（笔记列表项、图谱图例），原地注释与完整记录见 `frontend/docs/a11y-audit.md` §11 与 §4.11.4。**不要把它当成一次未解释的丢失重新立案。** |
+| 产物 CSS 校验                 | `migration-evidence/5.6-03-built-css.md`                                   | 悬空动画 **0**；改动范围内冲突 **0**（迁移前既有的 16 条也已在第四批清成 0）；级联得主正确（`CASCADE_PAIRS` + 新增的 `ORDER_PAIRS`）；**167 个退休类名在产物中 0 次**；切片标记全部命中。**收尾轮又加了三项**：跨媒体查询覆盖战（68 对候选 / 1 条已登记 / 0 条未登记）、简写 vs 长写（同选择器 24 条 + 跨选择器 11 条，全部已登记）、收尾轮死代码清理的三向自检（**21/21**）与"产物里没有死动画"（13 个 `@keyframes` = 12 个有引用 + 1 个登记的"仅行内使用"、死动画 **0**）                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| 收尾轮：死代码清理            | `migration-evidence/5.6-13-dead-css-cleanup.md`                            | 21 个登记条目 = **14 条零引用规则 + 9 个没有用户的 `@keyframes` + 1 个零读者令牌**；每一条都有"TSX/TS grep 0 处 + 运行时拼类名 0 处 + 产物 0 次"三类证据，以及"迁移前那个文件里确实有它（按内容定位修订）"的机器自检                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| 序 8/9/10 的迁移前清单        | `migration-evidence/5.6-10-before-batches-8-9-10.md`                       | components 挂点 / 侧边栏+App 骨架 / 图谱，每一组都同时列出"全局样式表那半"与"`responsive.css` 那半"                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| 序 12/13 + 补丁层清空审计     | `migration-evidence/5.6-11-before-batches-12-13-and-empty-patch-layers.md` | `refinements.css` 38 条 = 25 条逐字在工作区找到 + 13 条实测删除 + **0 条静默丢失**；`responsive.css` 59 条 = 56 + 3（`:root` 两条随元素走 / 1 条属性选择器删除）+ **0 条静默丢失**                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| 序 8~13 的渲染对账            | `migration-evidence/5.6-12-rendered-unchanged-probe.md`                    | 真 Chromium，10 个场景 × 56 个样本 × 54 条 computed 属性 = **3 024 条值，未声明差异 0 条**；唯一差异是已声明的动画改名；顺带实测 `[style*="rgba(0,0,0,0.5)"]` 命中 **0** 个元素                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
 
 修订不再手写：两个脚本都从 HEAD 往回**按内容**定位"迁移前"（见规范 §7 第 3 条）。
 
@@ -885,16 +891,16 @@ class 属性按预期变了：**18 个元素拿到哈希类名**（模块生效�
 
 ### 各轮四道验证（全绿）
 
-| 轮次 | 结果 |
-|---|---|
-| 试点 + 第一批 | `npm test` **20 files / 272 tests**（与迁移前一致）；`tsc` / `lint` / `build` 退出 0；两个证据脚本退出 0 |
-| **`main.tsx` 重排** | `npm test` **20 files / 272 tests**；`tsc` / `lint` / `build` 退出 0；级联检查显示 `.authSubmit` **靠源序**取胜 |
-| **第二批** | `npm test` **20 files / 273 tests**（+1：新增"模块层必须排在全局层之后"用例）；`tsc` / `lint` / `build` 退出 0；差集 20/0/0；产物校验退出 0 |
-| **第三批** | `npm test` **21 files / 276 tests**（+1 文件 / +3：新增 `components/StatCard.test.tsx`）；`npx tsc --noEmit` / `lint` / `npm run build` 退出 0；差集 **21/0/0** 与产物校验退出 0；`e2e` 里**原有的 10 个用例 10 passed**，但 `npm run e2e` 整体退出 1 —— 并行 agent 正在写的 `e2e/a11y.spec.ts`（未跟踪文件）有 8 个用例失败，原因全是"页面停在加载/登录态 ⇒ 找不到标题"，与本批无关（详见 §8） |
-| **第四批（序 5）** | `npm test` **21 files / 276 tests**（与迁移前一致，**没改任何既有测试**）；`npx tsc --noEmit` / `lint` / `npm run build` 退出 0；差集 **35/0/0 + 19 条已裁决删除**、产物校验退出 0（迁移前既有的 16 条冲突 → **0**）；`npm run e2e` **10 passed**、`npm run a11y` **10 passed**（第三批时挡路的 a11y spec 已被对方修好并提交）；临时探针实测 **16 802 条 computed 属性差异 0** |
-| **第五~九批（序 8/9/10/12/13）** | `npm test` **21 files / 276 tests**（与迁移前一致）；`npx tsc --noEmit` / `npm run lint` / `npm run build` 退出 0；差集：五批合计 **丢失 0**（13 / 53 / 71 / 7 / 补丁层清空）、产物校验退出 0（冲突 0 / 悬空动画 0 / 167 个退休类名 0 次 / `ORDER_PAIRS` 两条得主正确）；`npm run e2e` **10 passed**、`npm run a11y` **25 passed**（并行 agent 把 a11y 场景从 15 扩到 25，无下降）；临时探针实测 **3 024 条 computed 属性未声明差异 0**；两张补丁层清空后另有**逐条去向审计**（0 条静默丢失） |
-| **收尾轮（死代码清理 + 两项新检查）** | `npm test` **21 files / 276 tests**（**没改任何测试**）、`npx tsc --noEmit` / `npm run lint` / `npm run build` 退出 0、`npm run e2e` **10 passed**、`npm run a11y` **25 passed**；三个证据脚本退出 0（差集：第一批 **58 + 2 条已声明删除**、第八批 **7 + 19 条已声明删除**，其余批次原数，**丢失 0 全批次**）；新增三项检查全绿且**反向验证过**（改坏一处即报错，5 种）；死代码清理 **21/21** 条通过三向自检；产物里**死动画 0** |
-| **序 6 收尾（`.adhd-*` 进模块）** | `npm test` **21 files / 276 tests**（**没改任何测试**）、`npx tsc --noEmit` / `npm run lint` / `npm run build` 退出 0、`npm run e2e` **10 passed**、`npm run a11y` **26 passed（0 违规）**；三个证据脚本退出 0（本批差集 **5/0/0**；全批次**丢失 0**，含把 5.9 那三条"迁移之后的删除"补登记之后）；真 Chromium 对账 **4 328 条 computed 属性差异 0 条** |
+| 轮次                                  | 结果                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| ------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 试点 + 第一批                         | `npm test` **20 files / 272 tests**（与迁移前一致）；`tsc` / `lint` / `build` 退出 0；两个证据脚本退出 0                                                                                                                                                                                                                                                                                                                                                                                      |
+| **`main.tsx` 重排**                   | `npm test` **20 files / 272 tests**；`tsc` / `lint` / `build` 退出 0；级联检查显示 `.authSubmit` **靠源序**取胜                                                                                                                                                                                                                                                                                                                                                                               |
+| **第二批**                            | `npm test` **20 files / 273 tests**（+1：新增"模块层必须排在全局层之后"用例）；`tsc` / `lint` / `build` 退出 0；差集 20/0/0；产物校验退出 0                                                                                                                                                                                                                                                                                                                                                   |
+| **第三批**                            | `npm test` **21 files / 276 tests**（+1 文件 / +3：新增 `components/StatCard.test.tsx`）；`npx tsc --noEmit` / `lint` / `npm run build` 退出 0；差集 **21/0/0** 与产物校验退出 0；`e2e` 里**原有的 10 个用例 10 passed**，但 `npm run e2e` 整体退出 1 —— 并行 agent 正在写的 `e2e/a11y.spec.ts`（未跟踪文件）有 8 个用例失败，原因全是"页面停在加载/登录态 ⇒ 找不到标题"，与本批无关（详见 §8）                                                                                               |
+| **第四批（序 5）**                    | `npm test` **21 files / 276 tests**（与迁移前一致，**没改任何既有测试**）；`npx tsc --noEmit` / `lint` / `npm run build` 退出 0；差集 **35/0/0 + 19 条已裁决删除**、产物校验退出 0（迁移前既有的 16 条冲突 → **0**）；`npm run e2e` **10 passed**、`npm run a11y` **10 passed**（第三批时挡路的 a11y spec 已被对方修好并提交）；临时探针实测 **16 802 条 computed 属性差异 0**                                                                                                                |
+| **第五~九批（序 8/9/10/12/13）**      | `npm test` **21 files / 276 tests**（与迁移前一致）；`npx tsc --noEmit` / `npm run lint` / `npm run build` 退出 0；差集：五批合计 **丢失 0**（13 / 53 / 71 / 7 / 补丁层清空）、产物校验退出 0（冲突 0 / 悬空动画 0 / 167 个退休类名 0 次 / `ORDER_PAIRS` 两条得主正确）；`npm run e2e` **10 passed**、`npm run a11y` **25 passed**（并行 agent 把 a11y 场景从 15 扩到 25，无下降）；临时探针实测 **3 024 条 computed 属性未声明差异 0**；两张补丁层清空后另有**逐条去向审计**（0 条静默丢失） |
+| **收尾轮（死代码清理 + 两项新检查）** | `npm test` **21 files / 276 tests**（**没改任何测试**）、`npx tsc --noEmit` / `npm run lint` / `npm run build` 退出 0、`npm run e2e` **10 passed**、`npm run a11y` **25 passed**；三个证据脚本退出 0（差集：第一批 **58 + 2 条已声明删除**、第八批 **7 + 19 条已声明删除**，其余批次原数，**丢失 0 全批次**）；新增三项检查全绿且**反向验证过**（改坏一处即报错，5 种）；死代码清理 **21/21** 条通过三向自检；产物里**死动画 0**                                                              |
+| **序 6 收尾（`.adhd-*` 进模块）**     | `npm test` **21 files / 276 tests**（**没改任何测试**）、`npx tsc --noEmit` / `npm run lint` / `npm run build` 退出 0、`npm run e2e` **10 passed**、`npm run a11y` **26 passed（0 违规）**；三个证据脚本退出 0（本批差集 **5/0/0**；全批次**丢失 0**，含把 5.9 那三条"迁移之后的删除"补登记之后）；真 Chromium 对账 **4 328 条 computed 属性差异 0 条**                                                                                                                                       |
 
 > 本轮的环境插曲（不是本批引入的）：执行期间并行 agent 正在改
 > `pages/Dashboard.tsx` / `TodayLearn.tsx` / `utils/labels.ts` / `base.css`，
@@ -911,12 +917,12 @@ class 属性按预期变了：**18 个元素拿到哈希类名**（模块生效�
 而唯一按类名查询这批元素的测试不存在（`Projects.test.tsx` 查的 `.note-select-card`
 **留在了全局**，所以那三处断言一字未动）。
 
-| 文件 | 改动 | 理由 |
-|---|---|---|
-| `components/NoteAskPanel.test.tsx` | `.ask-ai-panel` 字面量 → `styles.askAiPanel` | 类名进模块后被哈希，字面量查询必然拿到 `null` 并抛错。**没有**换成 `getByRole`：本文件断言的是内联几何（`style.left/width`），面板根节点在 a11y 树上没有稳定角色，为测试加 `role="dialog"` 属于产品/无障碍改动（还牵涉焦点管理），不该混进"纯搬家"。规范 §6 明确允许这条退路 |
-| `styles/mobile-input-font-size.test.ts`（护栏） | 扫描范围加 `src/**/*.module.css`；`.ask-ai-input` 的 owner 改为 `components/NoteAskPanel.module.css`；`Target` 增加 `moduleClassName` | **收紧而非放宽**。不扩范围的话，输入框的 `font-size` 一进模块，护栏就再也看不见它 —— 全绿，但护栏已经空了（"静默失明比测试红更危险"） |
-| `styles/mobile-input-font-size.test.ts`（新增用例） | "模块层必须排在全局层之后：`main.tsx` 里组件 import 在样式表 import 之后" | 把 `main.tsx` 的重排变成单测级护栏，不需要构建就能发现回退 |
-| `components/StatCard.test.tsx`（第三批**新增**） | 3 个用例：结构与迁移前逐字一致（`div > div + div`、类名映射）；4 个变体渲染出 4 个互不相同的类名组合；`value` 支持字符串 | 计划给"抽 `StatCard`"加的前置条件是"一次带视觉核对的独立改动"。无头环境里能做到的等价物就是把这个组件被两个页面依赖的**结构契约**钉死：漏一个变体、把 `value`/`label` 挂错节点、把外层换成 `<span>`，全都当场红 |
+| 文件                                                | 改动                                                                                                                                  | 理由                                                                                                                                                                                                                                                                         |
+| --------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `components/NoteAskPanel.test.tsx`                  | `.ask-ai-panel` 字面量 → `styles.askAiPanel`                                                                                          | 类名进模块后被哈希，字面量查询必然拿到 `null` 并抛错。**没有**换成 `getByRole`：本文件断言的是内联几何（`style.left/width`），面板根节点在 a11y 树上没有稳定角色，为测试加 `role="dialog"` 属于产品/无障碍改动（还牵涉焦点管理），不该混进"纯搬家"。规范 §6 明确允许这条退路 |
+| `styles/mobile-input-font-size.test.ts`（护栏）     | 扫描范围加 `src/**/*.module.css`；`.ask-ai-input` 的 owner 改为 `components/NoteAskPanel.module.css`；`Target` 增加 `moduleClassName` | **收紧而非放宽**。不扩范围的话，输入框的 `font-size` 一进模块，护栏就再也看不见它 —— 全绿，但护栏已经空了（"静默失明比测试红更危险"）                                                                                                                                        |
+| `styles/mobile-input-font-size.test.ts`（新增用例） | "模块层必须排在全局层之后：`main.tsx` 里组件 import 在样式表 import 之后"                                                             | 把 `main.tsx` 的重排变成单测级护栏，不需要构建就能发现回退                                                                                                                                                                                                                   |
+| `components/StatCard.test.tsx`（第三批**新增**）    | 3 个用例：结构与迁移前逐字一致（`div > div + div`、类名映射）；4 个变体渲染出 4 个互不相同的类名组合；`value` 支持字符串              | 计划给"抽 `StatCard`"加的前置条件是"一次带视觉核对的独立改动"。无头环境里能做到的等价物就是把这个组件被两个页面依赖的**结构契约**钉死：漏一个变体、把 `value`/`label` 挂错节点、把外层换成 `<span>`，全都当场红                                                              |
 
 ## 7. 下一批计划（按风险从窄到宽）
 
@@ -930,11 +936,11 @@ class 属性按预期变了：**18 个元素拿到哈希类名**（模块生效�
    `components.css` 的 5 个零引用预留类（6 条规则）、`base.css` 7 个没有用户的
    `@keyframes`、`graph.css` 的 `graph-spin`、模块里的 `.cleaningProgress*`
    （连同它的 `cleaningPulse`）—— 共 **21 个登记条目 = 14 条规则 + 9 个动画定义
-   + 1 个令牌**。逐条证据（含"运行时拼类名"扫描）见证据 `5.6-13`；
-   三向自检（迁移前有 → 源码没了 → 产物没了）在 `verify-built-css.mjs` 的
-   `CLEANUP_RETIREMENTS`。
-   （`.feedback-pending` / `.duplicate-block-text` / `.ask-ai-sources` /
-   `.ask-ai-source-item` 已在前几批删除。）
+   - 1 个令牌**。逐条证据（含"运行时拼类名"扫描）见证据 `5.6-13`；
+     三向自检（迁移前有 → 源码没了 → 产物没了）在 `verify-built-css.mjs` 的
+     `CLEANUP_RETIREMENTS`。
+     （`.feedback-pending` / `.duplicate-block-text` / `.ask-ai-sources` /
+     `.ask-ai-source-item` 已在前几批删除。）
 3. ✅ **跨媒体查询覆盖战已有常设检查**（收尾轮）：
    `verify-built-css.mjs` 的"跨媒体查询覆盖战"一节（求解器 `lib/css-cascade.mjs`）。
    今天实测：**68 对候选、1 条"媒体查询那条输掉"**，就是
@@ -963,13 +969,13 @@ class 属性按预期变了：**18 个元素拿到哈希类名**（模块生效�
 
 剩下五个样式表互相咬合，**已按下面的顺序成批做完**（第五~九批）：
 
-| 序 | 样式表 | 结果 |
-|---|---|---|
-| 8 | `components.css` | ✅ 第五批：只把明确单一归属的拆出；`.btn`(45) / `.card`(35) / `.container` 留全局 |
-| 9 | `layout.css` + `responsive.css` | ✅ 第六批：侧边栏 / App 骨架 → 两个模块；`App.test.tsx` / `Sidebar.test.tsx` 同步改成语义查询 |
-| 10 | `graph.css` + `responsive.css` | ✅ 第七批：整份 → `components/graph/Graph.module.css`；`KnowledgeGraph.test.tsx` 改用模块导出 |
-| 12 | `refinements.css` | ✅ 第八批：先消灭 `[style*=…]` 那 12 条（实测从未生效 ⇒ 删除），再把 `.card-hover:hover` 的胜者值搬回 `components.css`，其余按归属拆 |
-| 13 | `responsive.css` | ✅ 第九批：最后 28 条声明各回归属；文件只剩注释（**没删文件**） |
+| 序  | 样式表                          | 结果                                                                                                                                 |
+| --- | ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| 8   | `components.css`                | ✅ 第五批：只把明确单一归属的拆出；`.btn`(45) / `.card`(35) / `.container` 留全局                                                    |
+| 9   | `layout.css` + `responsive.css` | ✅ 第六批：侧边栏 / App 骨架 → 两个模块；`App.test.tsx` / `Sidebar.test.tsx` 同步改成语义查询                                        |
+| 10  | `graph.css` + `responsive.css`  | ✅ 第七批：整份 → `components/graph/Graph.module.css`；`KnowledgeGraph.test.tsx` 改用模块导出                                        |
+| 12  | `refinements.css`               | ✅ 第八批：先消灭 `[style*=…]` 那 12 条（实测从未生效 ⇒ 删除），再把 `.card-hover:hover` 的胜者值搬回 `components.css`，其余按归属拆 |
+| 13  | `responsive.css`                | ✅ 第九批：最后 28 条声明各回归属；文件只剩注释（**没删文件**）                                                                      |
 
 **⚠️ 仍未做的两件事** 已在收尾轮做完（见 §7.0）：`components.css` 里那 5 个零引用的
 预留类（`.link-modal` / `.material-list-item*` / `.type-badge*`）、`layout.css` 里那
@@ -993,26 +999,26 @@ class 属性按预期变了：**18 个元素拿到哈希类名**（模块生效�
 
 ### 7.3 第三批 / 第四批的登记结果（照着抄）
 
-| 登记点 | 第三批 | 第四批（序 5） |
-|---|---|---|
-| `BATCHES` | 第三个批次项：`beforeSheets` 三个样式表、4 个 `groups`（QA / Upload / NotesList / StatCard）、2 个 `keyframes`（`slideUp`→`qaSlideUp`、`glowPulse`→`uploadGlowPulse`） | 第四个批次项：`beforeSheets` 三个样式表（assessment / refinements / responsive）、1 个 `group`（19 个类名 → `pages/LearningAssessment.module.css`）、`keyframes: []`、**`resolvedConflicts` 19 条**（14 条 quiz 冲突 + 5 条 `.score-summary-number` 跨选择器覆盖） |
-| `TOUCHED_BY_THIS_MIGRATION` | `pages/QA.module.css` / `pages/Upload.module.css` / `pages/NotesList.module.css` / `components/StatCard.module.css` | `styles/assessment.css` / `styles/refinements.css` / `pages/LearningAssessment.module.css` / `styles/components.css`（只删了 2 条被压掉的声明，登记进来 = 它再冒冲突就是红灯） |
-| `CASCADE_PAIRS` | **没加**：本批没有"同名属性、同权重、跨文件"的竞争（`.qaAiCard` × `.card` 是简写 vs 长写，按属性名配不上，登记在雷区 12） | **没加**，理由同上：元素上只挂模块类，没有"全局类 + 模块类并列"；`.scoreSummaryCard .scoreSummaryNumber` 那条是**故意保留两条规则**（合并会降权重），不是新竞争 |
-| `SLICE_MARKERS` | 16 个新类名/动画名（`qaUserBubble` … `statLabel`） | 19 个新类名（`scoreBar` … `knowledgePointsSection`） |
-| `RETIRED` | 14 个退休类名（含**只定义在补丁层**的 `list-toolbar`） | 19 个退休类名（`score-bar*` / `quiz-question-*` / `score-summary-*` / `score-value` / `knowledge-points-*`）。留全局的 `.assessment-*` 与 `.note-select-card*` **不列**，它们必须继续以 kebab 形态出现在产物里 |
-| 第四批的"新增一类差异" | — | 差集脚本从"逐字保留 / 值有变化 / 丢失"扩成四类：**已裁决删除**。理由是这一批删掉的 19 条声明既不是丢失也不是值变化，而是"按实测胜者删掉的死声明" —— 不单独声明的话，差集会把它们报成 19 条丢失（把真信号淹掉） |
+| 登记点                      | 第三批                                                                                                                                                                 | 第四批（序 5）                                                                                                                                                                                                                                                     |
+| --------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `BATCHES`                   | 第三个批次项：`beforeSheets` 三个样式表、4 个 `groups`（QA / Upload / NotesList / StatCard）、2 个 `keyframes`（`slideUp`→`qaSlideUp`、`glowPulse`→`uploadGlowPulse`） | 第四个批次项：`beforeSheets` 三个样式表（assessment / refinements / responsive）、1 个 `group`（19 个类名 → `pages/LearningAssessment.module.css`）、`keyframes: []`、**`resolvedConflicts` 19 条**（14 条 quiz 冲突 + 5 条 `.score-summary-number` 跨选择器覆盖） |
+| `TOUCHED_BY_THIS_MIGRATION` | `pages/QA.module.css` / `pages/Upload.module.css` / `pages/NotesList.module.css` / `components/StatCard.module.css`                                                    | `styles/assessment.css` / `styles/refinements.css` / `pages/LearningAssessment.module.css` / `styles/components.css`（只删了 2 条被压掉的声明，登记进来 = 它再冒冲突就是红灯）                                                                                     |
+| `CASCADE_PAIRS`             | **没加**：本批没有"同名属性、同权重、跨文件"的竞争（`.qaAiCard` × `.card` 是简写 vs 长写，按属性名配不上，登记在雷区 12）                                              | **没加**，理由同上：元素上只挂模块类，没有"全局类 + 模块类并列"；`.scoreSummaryCard .scoreSummaryNumber` 那条是**故意保留两条规则**（合并会降权重），不是新竞争                                                                                                    |
+| `SLICE_MARKERS`             | 16 个新类名/动画名（`qaUserBubble` … `statLabel`）                                                                                                                     | 19 个新类名（`scoreBar` … `knowledgePointsSection`）                                                                                                                                                                                                               |
+| `RETIRED`                   | 14 个退休类名（含**只定义在补丁层**的 `list-toolbar`）                                                                                                                 | 19 个退休类名（`score-bar*` / `quiz-question-*` / `score-summary-*` / `score-value` / `knowledge-points-*`）。留全局的 `.assessment-*` 与 `.note-select-card*` **不列**，它们必须继续以 kebab 形态出现在产物里                                                     |
+| 第四批的"新增一类差异"      | —                                                                                                                                                                      | 差集脚本从"逐字保留 / 值有变化 / 丢失"扩成四类：**已裁决删除**。理由是这一批删掉的 19 条声明既不是丢失也不是值变化，而是"按实测胜者删掉的死声明" —— 不单独声明的话，差集会把它们报成 19 条丢失（把真信号淹掉）                                                     |
 
 ### 7.4 序 6 收尾的登记结果（**不登记 = 证据脚本对新批次静默不覆盖**）
 
-| 登记点 | 内容 |
-|---|---|
-| `css-migration-diff.mjs` 的 `BATCHES` | 第十个批次项：`beforeSheets: ['src/styles/markdown.css']`、1 个 `group`（`src/hooks/useAdhdReader.module.css` ← 4 个老类名）、`hardened: {}`、`keyframes: []`；`rev` 留空（`findRecentRev` 按内容定位：提交前=HEAD，提交后自动往回一格） |
-| 同一文件的 `resolvedConflicts` | **新增 3 条（第一批 / 第五批 / 第七批各一条）**：5.9 收尾轮主动删掉的 `cursor: pointer`（`.dashboard-review-card` / `.note-list-item` / `.graph-legend-item`）。它们不是冲突输家，`winner` 字段写明"不适用 —— 无障碍修复删掉的假可点信号"，`evidence` 指到 commit `0986102` 与原地注释 |
-| `verify-built-css.mjs` 的 `TOUCHED_BY_THIS_MIGRATION` | `styles/markdown.css`（本批只删了 `.adhd-*` 那一组）、`hooks/useAdhdReader.module.css` |
-| 同一文件的 `SLICE_MARKERS` | `adhdReaderActive` / `adhdBlock` / `adhdCurrentBlock` / `adhdLineMarker`（产物命中 5 / 3 / 2 / 1） |
-| 同一文件的 `RETIRED` | `adhd-reader-active` / `adhd-block` / `adhd-current-block` / `adhd-line-marker`（产物命中 0）。留全局的 `.markdown-body …` **不列** —— 它们必须继续以 kebab 形态出现在产物里 |
-| `CASCADE_PAIRS` / `ORDER_PAIRS` | **都不加**：这 5 条规则没有任何同属性、同权重的竞争对手（`.markdown-body` 那两条写的是 `line-height` / `font-size`，本批写的是 `position` / `transition` / `border-radius` / `box-shadow` / `pointer-events` / 行级标记那几条），也没有"同文件同权重靠先后"的一对 |
-| `gen-migration-evidence.mjs` | 新增一份 `5.6-14-adhd-moved-to-module.md`（迁移前清单 + 逐处写入点 + 三条理由的现状 + 三条机器证据）；`5.6-07` 的文件头加了一段**注明它是历史结论**并指到 `5.6-14` |
+| 登记点                                                | 内容                                                                                                                                                                                                                                                                                   |
+| ----------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `css-migration-diff.mjs` 的 `BATCHES`                 | 第十个批次项：`beforeSheets: ['src/styles/markdown.css']`、1 个 `group`（`src/hooks/useAdhdReader.module.css` ← 4 个老类名）、`hardened: {}`、`keyframes: []`；`rev` 留空（`findRecentRev` 按内容定位：提交前=HEAD，提交后自动往回一格）                                               |
+| 同一文件的 `resolvedConflicts`                        | **新增 3 条（第一批 / 第五批 / 第七批各一条）**：5.9 收尾轮主动删掉的 `cursor: pointer`（`.dashboard-review-card` / `.note-list-item` / `.graph-legend-item`）。它们不是冲突输家，`winner` 字段写明"不适用 —— 无障碍修复删掉的假可点信号"，`evidence` 指到 commit `0986102` 与原地注释 |
+| `verify-built-css.mjs` 的 `TOUCHED_BY_THIS_MIGRATION` | `styles/markdown.css`（本批只删了 `.adhd-*` 那一组）、`hooks/useAdhdReader.module.css`                                                                                                                                                                                                 |
+| 同一文件的 `SLICE_MARKERS`                            | `adhdReaderActive` / `adhdBlock` / `adhdCurrentBlock` / `adhdLineMarker`（产物命中 5 / 3 / 2 / 1）                                                                                                                                                                                     |
+| 同一文件的 `RETIRED`                                  | `adhd-reader-active` / `adhd-block` / `adhd-current-block` / `adhd-line-marker`（产物命中 0）。留全局的 `.markdown-body …` **不列** —— 它们必须继续以 kebab 形态出现在产物里                                                                                                           |
+| `CASCADE_PAIRS` / `ORDER_PAIRS`                       | **都不加**：这 5 条规则没有任何同属性、同权重的竞争对手（`.markdown-body` 那两条写的是 `line-height` / `font-size`，本批写的是 `position` / `transition` / `border-radius` / `box-shadow` / `pointer-events` / 行级标记那几条），也没有"同文件同权重靠先后"的一对                      |
+| `gen-migration-evidence.mjs`                          | 新增一份 `5.6-14-adhd-moved-to-module.md`（迁移前清单 + 逐处写入点 + 三条理由的现状 + 三条机器证据）；`5.6-07` 的文件头加了一段**注明它是历史结论**并指到 `5.6-14`                                                                                                                     |
 
 ## 8. 本轮的环境限制：并行的无障碍 agent
 
@@ -1038,10 +1044,10 @@ e2e/a11y.spec.ts(288,3): error TS2741: Property 'manualChecks' is missing in typ
 **② `npm run e2e` 整体退出 1，但失败全在对方那份新 spec 里。**
 分别实测：
 
-| 命令 | 结果 |
-|---|---|
+| 命令                                                                                                                                            | 结果                                                       |
+| ----------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------- |
 | `npx playwright test e2e/app-shell.spec.ts e2e/auth-routing.spec.ts e2e/login-api.spec.ts e2e/login-form.spec.ts`（**迁移前就在的 4 个 spec**） | **10 passed**，退出 0 —— 与基线 10 passed / 0 skipped 一致 |
-| `npm run e2e`（含对方新加的 `a11y.spec.ts`） | 11 passed / **8 failed**，退出 1 |
+| `npm run e2e`（含对方新加的 `a11y.spec.ts`）                                                                                                    | 11 passed / **8 failed**，退出 1                           |
 
 8 条失败的形态**完全一样**：`getByRole('heading', …).toBeVisible()` →
 `element(s) not found`，快照里页面停在"加载中…"或登录页 —— 那是"后端没起/夹具没播种"
@@ -1054,13 +1060,13 @@ e2e/a11y.spec.ts(288,3): error TS2741: Property 'manualChecks' is missing in typ
 `97f964b` 补文档），**都没有动 `src/`**（`git show --stat` 核对过），
 所以本批的"迁移前"基线是干净的。实测：
 
-| 命令 | 结果 |
-|---|---|
-| `npm test` | **21 files / 276 tests passed**，退出 0（与迁移前一致，本批没改测试） |
-| `npx tsc --noEmit` / `npm run lint` / `npm run build` | 都退出 0 |
-| `npm run e2e` | **10 passed**，退出 0（与基线一致） |
-| `npm run a11y` | **15 passed**，退出 0（第三批时是 10 条且 8 条失败，现在对方已修好并扩到 15 条） |
-| `node scripts/css-migration-diff.mjs` / `verify-built-css.mjs` | 都退出 0 |
+| 命令                                                           | 结果                                                                             |
+| -------------------------------------------------------------- | -------------------------------------------------------------------------------- |
+| `npm test`                                                     | **21 files / 276 tests passed**，退出 0（与迁移前一致，本批没改测试）            |
+| `npx tsc --noEmit` / `npm run lint` / `npm run build`          | 都退出 0                                                                         |
+| `npm run e2e`                                                  | **10 passed**，退出 0（与基线一致）                                              |
+| `npm run a11y`                                                 | **15 passed**，退出 0（第三批时是 10 条且 8 条失败，现在对方已修好并扩到 15 条） |
+| `node scripts/css-migration-diff.mjs` / `verify-built-css.mjs` | 都退出 0                                                                         |
 
 两个仍然要记的环境细节（都不是本批引入的）：
 
@@ -1069,5 +1075,5 @@ e2e/a11y.spec.ts(288,3): error TS2741: Property 'manualChecks' is missing in typ
    定位"迁移前"的理由：本批的差集照样报 `迁移前（git HEAD 源码）`，一字没错。
 2. **别在 `e2e/` 里留东西**：本批的冲突探针写成 `e2e/zz-cssconf-probe.spec.ts`
    （一次性，用完删）。它会进 `tsc` 的类型检查 —— 所以探针里**不能** `import fs
-   from 'node:fs'`（本项目没有 `@types/node`，直接红）。删掉之后 `npm run e2e`
+from 'node:fs'`（本项目没有 `@types/node`，直接红）。删掉之后 `npm run e2e`
    才回到 10 passed 的基线口径。

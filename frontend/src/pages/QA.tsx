@@ -56,6 +56,14 @@ import { parseSSEStream } from '../utils/sse';
 import { renderMarkdown } from '../utils/markdown';
 import { renameQaSession } from '../api/qaHistory';
 import { retrievalNotice } from '../utils/retrievalNotice';
+// D3：引用判据的**唯一来源**（后端镜像 `app/services/citation_contract.py`）。
+// 本页只负责渲染，判据本身不在这里定义 —— 见 `utils/citationContract.ts` 文件头。
+import {
+  CITATION_CONTRACT,
+  citationAudit,
+  citedSourceIndexes,
+  numericCitationAudit,
+} from '../utils/citationContract';
 import { useThrottledStream } from '../hooks/useStreamAnswer';
 import Icon from '../components/Icon';
 // 页面标题（visual-refactor-plan 批次 C1）：字号本就 1.5rem，观感不变。
@@ -96,97 +104,37 @@ interface QARecord {
   status?: string;
   /** 失败原因码（`qa_turns.error_code`）；正常与中止的历史轮次为 `null` */
   errorCode?: string | null;
+  /**
+   * 本轮**检索到了片段**（后端 `meta.retrieved_any`，A2）。
+   *
+   * 与 `grounded` 同值；保留 `grounded` 是因为 SSE 里那个字段还在（deprecated）。
+   * 历史轮次没有这个字段 —— 那时按 `sources.length` 与 `status` 推断，见渲染处。
+   */
+  retrievedAny?: boolean;
+  /**
+   * 本轮的答案**真的有依据**（后端 `sources` / `done` 事件里的 `answer_grounded`，A2）。
+   *
+   * 判据（纯规则）：正文至少一条 `[n]` 且所有 `[n] ∈ 1..N`。
+   * 只在流末尾可知 ⇒ 首事件里没有它。历史轮次同样没有，由前端按
+   * `utils/citationContract` 的同一契约现算（这正是"刷新不丢"的实现方式）。
+   */
+  answerGrounded?: boolean;
 }
 
 /**
- * 引用结构审计（A1）：越界编号 + 覆盖率。
+ * 引用结构审计（A1）+ 数字核对（C1 降级版）+ 已引用编号（A3）
  *
- * 报告给的验收：含越界/无引用的答案必须被标出，正常答案误报 0。
- * 只做**结构**判断（编号是否存在于 `sources`），不做语义蕴含 —— 后者是 C1。
+ * ## 2026-11-22（D3）：判据搬到 `utils/citationContract.ts`，这里只做 re-export
+ *
+ * 移动的理由是**跨端契约**：同一套阈值/分句正则/越界判据原来只活在这个文件里，
+ * 而后端提示词又是另一套写法 ⇒ 产品一边告警"引用不合格"、一边不要求引用
+ * （`docs/ai-audit-2026-11.md` P1-12 / G5）。
+ *
+ * 保留 re-export 是为了不打断既有用例（`QA.citedSources.test.ts` /
+ * `QA.numericCitation.test.ts` 都 `from './QA'` 导入）与将来的引用方；
+ * **新代码请直接从 `utils/citationContract` 导入**。
  */
-export function citationAudit(
-  answer: string,
-  total: number,
-): { invalid: number[]; cited: Set<number>; coverage: number } {
-  const invalid: number[] = [];
-  const cited = new Set<number>();
-  const re = /\[(\d+)\]/g;
-  let m: RegExpExecArray | null;
-  while ((m = re.exec(answer)) !== null) {
-    const n = Number(m[1]);
-    if (!Number.isInteger(n)) continue;
-    if (n >= 1 && n <= total) cited.add(n);
-    else invalid.push(n);
-  }
-  // 覆盖率 = 含至少一个引用的句子 / 总句子。
-  // 句子切分用中英文句末标点 —— 够用即可，不做分句器（那是为评测准备的）。
-  const sentences = answer
-    .split(/[。！？!?\n]+/)
-    .map((s) => s.trim())
-    .filter((s) => s.length > 0);
-  const withCitation = sentences.filter((s) => /\[\d+\]/.test(s)).length;
-  const coverage = sentences.length === 0 ? 0 : withCitation / sentences.length;
-  return { invalid, cited, coverage };
-}
-
-/**
- * C1 降级版：检查答案里的**数字**是否出现在引用来源的原文里。
- *
- * 为什么只做数字：错误代价最高（"12 块" vs "8 块"），且纯规则可判 —— 不需要 LLM、
- * 零成本、可离线。语义蕴含（"这句话是否被原文支持"）仍是 C1 正式版的事。
- *
- * 为什么区分 `unsupported` 与 `unverifiable`：`relevant_text` 只是前 200 字摘要
- * （`schemas/knowledge.py` 的注释明确说不能拿它切片）。文本被截断时"找不到数字"
- * 可能只是没显示出来 —— 把它报成"编造"会误伤，比漏报更糟。
- */
-export function numericCitationAudit(
-  answer: string,
-  sources: AnswerSource[],
-): {
-  checked: number;
-  unsupported: { sentence: string; numbers: string[] }[];
-  unverifiable: number;
-} {
-  const unsupported: { sentence: string; numbers: string[] }[] = [];
-  let checked = 0;
-  let unverifiable = 0;
-
-  const TRUNCATED = 200; // 后端截断阈值
-
-  const sentences = answer
-    .split(/[。！？!?\n]+/)
-    .map((s) => s.trim())
-    .filter((s) => s.length > 0);
-
-  for (const sentence of sentences) {
-    // 先把引用标记 [n] 剥掉 —— 否则「[1]」里的 1 会被当成内容里的数字（会误报）。
-    const content = sentence.replace(/\[\d+\]/g, '');
-    const numbers = content.match(/\d+(?:\.\d+)?/g);
-    if (!numbers) continue;
-    checked += 1;
-
-    // 这句话引用了哪几条？没写引用就用全部来源兜底（避免把"忘了标引用"当成"编造"）
-    const refs = [...sentence.matchAll(/\[(\d+)\]/g)]
-      .map((m) => Number(m[1]))
-      .filter((n) => n >= 1 && n <= sources.length);
-    const pool = refs.length > 0 ? refs.map((n) => sources[n - 1]) : sources;
-    const haystack = pool.map((s) => s.relevant_text || '').join('\n');
-    if (!haystack) {
-      // 来源没有可读文本（降级检索 / 历史数据），无法判断
-      if (numbers.length > 0) unverifiable += 1;
-      continue;
-    }
-
-    const missing = numbers.filter((n) => !haystack.includes(n));
-    if (missing.length === 0) continue;
-
-    const mayBeTruncated = pool.some((s) => (s.relevant_text || '').length >= TRUNCATED);
-    if (mayBeTruncated) unverifiable += 1;
-    else unsupported.push({ sentence, numbers: missing });
-  }
-
-  return { checked, unsupported, unverifiable };
-}
+export { citationAudit, citedSourceIndexes, numericCitationAudit } from '../utils/citationContract';
 
 /**
  * 引用来源列表（批次 E7 抽出，右栏与卡片内共用）
@@ -195,23 +143,6 @@ export function numericCitationAudit(
  * "这条引用能不能跳到原文那一段"，各写一遍的话迟早有一边会忘记，
  * 而忘记的后果是"跳到笔记开头"—— 用户会以为引用就是开头那段，比不给跳转更容易误导。
  */
-/**
- * 回答正文里被引用到的来源编号（1 基），用于 A3「标出未被引用的来源」。
- *
- * 只认落在 `1..total` 的编号：越界的 `[9]` 不算"引用了第 9 条"——
- * 那种情况属于 A1 的结构校验，本轮不做（用户只选了 A2/A3）。
- */
-export function citedSourceIndexes(answer: string, total: number): Set<number> {
-  const cited = new Set<number>();
-  const re = /\[(\d+)\]/g;
-  let m: RegExpExecArray | null;
-  while ((m = re.exec(answer)) !== null) {
-    const n = Number(m[1]);
-    if (Number.isInteger(n) && n >= 1 && n <= total) cited.add(n);
-  }
-  return cited;
-}
-
 function SourceLinks({ sources, answer = '' }: { sources: AnswerSource[]; answer?: string }) {
   const { t } = useTranslation();
   // A3：本次回答实际引用了哪几条（1 基）。空 answer（流式中/失败轮）→ 空集合，
@@ -742,6 +673,14 @@ export default function QA() {
                 updated[0] = {
                   ...updated[0],
                   retrievalStatus: String(payload.retrieval_status || ''),
+                  // A2：`retrieved_any` 是"检索到了东西"（旧字段 `grounded` 同值，deprecated）。
+                  // 两个都认，是为了让"新后端 + 旧缓存"与"旧后端 + 新前端"都不误报。
+                  retrievedAny:
+                    typeof payload.retrieved_any === 'boolean'
+                      ? payload.retrieved_any
+                      : typeof payload.grounded === 'boolean'
+                        ? payload.grounded
+                        : undefined,
                   // `grounded === false` 才标注；字段缺失时保持 undefined（不误报）
                   grounded: typeof payload.grounded === 'boolean' ? payload.grounded : undefined,
                 };
@@ -778,6 +717,13 @@ export default function QA() {
                   ...updated[0],
                   sources: (payload.sources as AnswerSource[]) || [],
                   provider: String(payload.provider || ''),
+                  // A2：`answer_grounded` 只能在**这里**拿到（token 都到齐了）。
+                  // 有值就用后端判据（与前端 `citationAudit` 同契约），
+                  // 缺失时保持 undefined，渲染处再按契约现算。
+                  answerGrounded:
+                    typeof payload.answer_grounded === 'boolean'
+                      ? payload.answer_grounded
+                      : updated[0].answerGrounded,
                 };
                 return updated;
               });
@@ -790,6 +736,18 @@ export default function QA() {
                 const newId = payload.turn_id;
                 setHistory((prev) =>
                   prev.length === 0 ? prev : [{ ...prev[0], id: newId }, ...prev.slice(1)],
+                );
+              }
+              // A2：`done` 也带 `answer_grounded`（与 `sources` 同值）。
+              // 客户端若只处理终态事件，这里是它唯一能拿到结论的地方。
+              if (typeof payload.answer_grounded === 'boolean') {
+                setHistory((prev) =>
+                  prev.length === 0
+                    ? prev
+                    : [
+                        { ...prev[0], answerGrounded: payload.answer_grounded as boolean },
+                        ...prev.slice(1),
+                      ],
                 );
               }
               flushDelta((delta) => {
@@ -1055,6 +1013,109 @@ export default function QA() {
                 // 倒序渲染之后，最新那条在末尾
                 const isLatest = idx === history.length - 1;
                 const isThinking = isLatest && loading && record.answer === '';
+                // ── A2 / D3：引用契约的判定集中在这里算一次（判据来自 utils/citationContract）──
+                //
+                // 三个值各自的来源必须分清，否则会重演"grounded 该亮灯时不亮"：
+                // - `retrievedAny`：**检索到了东西**。live 轮来自 `meta.retrieved_any`；
+                //   历史轮（刷新后）没有那个事件，按"有来源 ⇒ 检到了 / ok 且有答案但
+                //   0 条来源 ⇒ 没检到"推断 —— 这正是"告警刷新不丢"的实现方式。
+                // - `answerGrounded`：**答案真的有依据**。live 轮用后端在 `sources` /
+                //   `done` 里下发的判定；历史轮按同一契约现算（两端同判据，见 D3）。
+                //   2026-11-23 起它含"覆盖率 ≥ `minCitedCoverage`"这一半，所以
+                //   覆盖率不再是纯展示值 —— 它**参与** grounded，且门槛与后端同一个常量。
+                // - 覆盖率与越界：始终本地算（两端同契约；live 轮的后端那一份只落库/下发）。
+                const audit = citationAudit(record.answer, record.sources.length);
+                const numeric =
+                  record.sources.length > 0
+                    ? numericCitationAudit(record.answer, record.sources)
+                    : null;
+                const uncited = record.sources.length - audit.cited.size;
+                const retrievedAny =
+                  record.retrievedAny ??
+                  (record.sources.length > 0
+                    ? true
+                    : record.status === 'ok' && record.answer
+                      ? false
+                      : undefined);
+                const answerGrounded =
+                  record.answerGrounded ?? (record.answer ? audit.answerGrounded : undefined);
+                // ① 一条片段都没检到（旧 `grounded === false` 的那条横幅，语义不变）
+                const showNotGrounded = retrievedAny === false;
+                // ② 检到了片段，却**一条可用引用都没有**（A2 新增）——真库 4/10 轮会命中。
+                //    由代码渲染（不是模型写），且只在流末尾可知（`sources` 之后）。
+                //
+                //    ⚠️ 2026-11-23：`answerGrounded` 多了"覆盖率 ≥ 0.5"这一半，
+                //    所以 `answerGrounded === false` **不再等于**"一个 [编号] 都没有"
+                //    （1/19 的答案有 `[1]` 也会 false）。这条横幅的文案说的是
+                //    "答案里没有任何 [编号]"，因此必须同时要求 `audit.cited.size === 0`
+                //    —— 否则门槛一上线，文案就先变成假话。覆盖率不足那一格由
+                //    `qa.citationLowCoverage` 告警负责（判据与门槛同一个常量）。
+                //
+                //    **两条横幅的关系（2026-11-23 明确并加用例）**：
+                //    - 这条（`showNotCited`）要求 `cited.size === 0`；
+                //    - 覆盖率告警（`showLowCoverage`）要求 `cited.size > 0` ∧
+                //      `answerGrounded === false` ∧ 覆盖率低于门槛；
+                //    ⇒ **互斥**，且两者都只在 `answerGrounded === false` 时出现，
+                //    所以界面上不会出现"说 true 又说没有依据"的自相矛盾。
+                const showNotCited =
+                  record.sources.length > 0 && answerGrounded === false && audit.cited.size === 0;
+                const citationWarnings: string[] = [];
+                if (record.sources.length > 0) {
+                  if (audit.invalid.length > 0) {
+                    citationWarnings.push(
+                      t('qa.citationInvalid', {
+                        list: [...new Set(audit.invalid)].map((n) => `[${n}]`).join('、'),
+                      }),
+                    );
+                  }
+                  // 覆盖率告警：门槛与后端同一个常量（`minCitedCoverage`）。
+                  // `coverageApplicable` 是 0/0 的守卫：答案里没有断言句时覆盖率报的 0
+                  // 是"没有分母"，不是"0% 标了引用" —— 弹"只有 0% 的句子标了引用"是假话。
+                  //
+                  // ⚠️ 2026-11-23（批准项 ②）：文案改成明说"因此这一轮不计为有依据"，
+                  // 所以它的渲染条件必须与这个**结论**一致，否则横幅会和判定自相矛盾：
+                  // - `answerGrounded === false`：只说"不计为有依据"当这一轮**真的**被判
+                  //   false。后端在 `sources`/`done` 里下发的判定优先（以库里那份为准，
+                  //   契约漂移时不至于一边说 true 一边说"不计为有依据"）；
+                  // - `audit.cited.size > 0`：一条合法引用都没有时，那条更具体的
+                  //   「本回答没有标注任何来源」（`showNotCited`）已经在说这件事，
+                  //   再叠一句覆盖率告警是同一件事说两遍（且"门槛 50%"毫无信息量）。
+                  // 于是这两条横幅互斥，且都不与 `answerGrounded === true` 同时出现。
+                  const showLowCoverage =
+                    Boolean(record.answer) &&
+                    audit.coverageApplicable &&
+                    audit.cited.size > 0 &&
+                    answerGrounded === false &&
+                    audit.coverage < CITATION_CONTRACT.minCitedCoverage;
+                  if (showLowCoverage) {
+                    citationWarnings.push(
+                      t('qa.citationLowCoverage', {
+                        percent: Math.round(audit.coverage * 100),
+                        threshold: Math.round(CITATION_CONTRACT.minCitedCoverage * 100),
+                      }),
+                    );
+                  }
+                  // E②（2026-11-23 批准，只接这一条）：违约收纳段被整段剥离时**告诉用户**，
+                  // 否则"剥掉的是什么"只留在审计里（C-03 的另一半）。
+                  // 判据与被剥字数都来自 citationContract（与后端同名同义），
+                  // 被剥段落里出现过越界编号时文案必须额外点明 —— 越界不能被洗成"剥了 N 字"。
+                  if (audit.outOfSourceStripped) {
+                    const invalidRefs = [...new Set(audit.outOfSourceInvalidRefs)];
+                    citationWarnings.push(
+                      audit.outOfSourceHadInvalidRefs
+                        ? t('qa.citationOutOfSourceStrippedWithInvalidRefs', {
+                            chars: audit.strippedChars,
+                            list: invalidRefs.map((n) => `[${n}]`).join('、'),
+                          })
+                        : t('qa.citationOutOfSourceStripped', { chars: audit.strippedChars }),
+                    );
+                  }
+                  if (numeric && numeric.unsupported.length > 0) {
+                    citationWarnings.push(
+                      t('qa.numericMismatch', { count: numeric.unsupported.length }),
+                    );
+                  }
+                }
                 return (
                   // key 必须**稳定**：原实现把 answer 的前 20 字符拼进 key，
                   // 于是答案每增长约 20 字符 key 就变化一次，React 会把整条记录
@@ -1091,12 +1152,23 @@ export default function QA() {
                       ) : record.answer ? (
                         // 流式渲染：答案实时增长
                         <div className={styles.qaAnswerText}>
-                          {/* 没有检索依据时明确标注（2026-11-15 审计 round2）：
-                              后端 `meta.grounded === false` 表示这一轮一条片段都没检到、
+                          {/* ① 没有检索依据时明确标注（2026-11-15 审计 round2）：
+                              后端 `retrieved_any === false` 表示这一轮一条片段都没检到、
                               模型被禁止凭自有知识作答。不标的话，用户会以为这句话
-                              是从自己笔记里查到的。 */}
-                          {record.grounded === false && (
+                              是从自己笔记里查到的。
+                              A2：值来自 `retrieved_any`（旧 `grounded` 同值，deprecated）；
+                              历史轮次按 `sources` 推断，所以**刷新之后它仍然在**。 */}
+                          {showNotGrounded && (
                             <p className={styles.qaNotGrounded}>{t('qa.notGrounded')}</p>
+                          )}
+                          {/* ② A2：检索到了片段、答案却一句引用都没标 —— 由**代码**判定并渲染，
+                              不让模型自己写（与 A6 横幅同一机制的反向用法）。
+                              时序：它只能在 `sources` 到达之后出现（那时 `answer_grounded`
+                              才知道），绝不能在流开头预言。 */}
+                          {showNotCited && (
+                            <p className={styles.qaNotGrounded}>
+                              {t('qa.answerNotCited', { count: record.sources.length })}
+                            </p>
                           )}
                           {/* Markdown 渲染（2026-11-14 用户上报「还是原始格式」）：
                               renderMarkdown 内部是 marked + DOMPurify（项目统一出口）——
@@ -1169,6 +1241,17 @@ export default function QA() {
                           {retrievalNotice(record.retrievalStatus)}
                         </p>
                       )}
+                      {/* ③ A2：引用校验**搬出折叠区**（摘要行可见即可）。
+                          改造前四道校验全在 `<details>`（`:1176` 无 `open`）里，
+                          而标题还是正向措辞「引用来源（N 篇）」⇒ 错误只在展开后可见，
+                          等于把"这答案可能没引用"这条信息藏起来（P1-7）。
+                          现在：告警直接渲染在折叠**之上**，折叠标题改中性措辞、并写清
+                          有几篇没被答案引用（不再只报喜）。 */}
+                      {citationWarnings.map((warning) => (
+                        <p key={warning} className={styles.qaCitationWarn}>
+                          {warning}
+                        </p>
+                      ))}
                       {/* 引用来源（批次 E7：这一份**保留**，右栏是增强不是替代 —— 见文件头） */}
                       {record.sources.length > 0 && (
                         // 折叠用原生 `<details>`：键盘可达、读屏可播报，不需要自己维护
@@ -1176,49 +1259,14 @@ export default function QA() {
                         <details className={styles.qaSourcesFold}>
                           <summary className={styles.qaSourcesSummary}>
                             <Icon name="quote" size={16} />
-                            {t('qa.sourcesFold', { count: record.sources.length })}
+                            {/* A2：标题写成**事实**，不写成夸奖：
+                                「5 篇，其中 3 篇未被答案引用」比「引用来源（5 篇）」诚实得多。 */}
+                            {t('qa.sourcesFold', {
+                              count: record.sources.length,
+                              uncited,
+                            })}
                           </summary>
                           <div className={styles.qaSourcesBody}>
-                            {/* A1：引用结构审计。只报异常（越界 / 覆盖率过低），
-                                正常答案不打扰 —— 报告要求"正常答案误报 0"。 */}
-                            {(() => {
-                              const audit = citationAudit(record.answer, record.sources.length);
-                              if (audit.invalid.length > 0) {
-                                const list = [...new Set(audit.invalid)]
-                                  .map((n) => `[${n}]`)
-                                  .join('、');
-                                return (
-                                  <p className={styles.qaCitationWarn}>
-                                    {t('qa.citationInvalid', { list })}
-                                  </p>
-                                );
-                              }
-                              if (
-                                record.answer &&
-                                record.sources.length > 0 &&
-                                audit.coverage < 0.5
-                              ) {
-                                return (
-                                  <p className={styles.qaCitationWarn}>
-                                    {t('qa.citationLowCoverage', {
-                                      percent: Math.round(audit.coverage * 100),
-                                    })}
-                                  </p>
-                                );
-                              }
-                              return null;
-                            })()}
-                            {/* C1 降级版：答案里的数字在引用原文里找不到（确认，不是"可能被截断"）。
-                                只在确有硬错时出现 —— `unverifiable` 的留给自己看，不打扰用户。 */}
-                            {(() => {
-                              const num = numericCitationAudit(record.answer, record.sources);
-                              if (num.unsupported.length === 0) return null;
-                              return (
-                                <p className={styles.qaCitationWarn}>
-                                  {t('qa.numericMismatch', { count: num.unsupported.length })}
-                                </p>
-                              );
-                            })()}
                             <SourceLinks sources={record.sources} answer={record.answer} />
                           </div>
                         </details>

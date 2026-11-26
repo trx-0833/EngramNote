@@ -54,18 +54,17 @@ class ReviewLog(BaseModel):
         created_at: 创建时间（继承自 BaseModel）
         updated_at: 更新时间（继承自 BaseModel）
     """
+
     __tablename__ = "review_logs"
 
-    user_id: Mapped[str] = mapped_column(String, ForeignKey("users.id"), index=True, nullable=False)
+    user_id: Mapped[str] = mapped_column(String, ForeignKey("users.id", ondelete="CASCADE"), index=True, nullable=False)
     # 关联题目；**允许 NULL**（阶段 3.12 卡片直接复习时没有题目）。
     #
     # 改 nullable 的理由：卡片可以直接复习之后，"一次复习"不再必然对应
     # 一道题。用空 quiz_id 表达"这是卡片级复习"比伪造一个假题目诚实得多。
     # 注意孤儿检查里 `quiz_id IS NOT NULL AND quiz_id NOT IN (...)` 的写法
     # 已经正确处理了 NULL（NULL 不参与 NOT IN 比较）。
-    quiz_id: Mapped[Optional[str]] = mapped_column(
-        String, ForeignKey("quiz_items.id"), index=True, nullable=True
-    )
+    quiz_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("quiz_items.id"), index=True, nullable=True)
     # 关联知识卡片（阶段 3.2 事件流化）
     #
     # 为什么必须单独存而不是"从题目反查"：
@@ -76,9 +75,7 @@ class ReviewLog(BaseModel):
     #    而 `card_id` 是稳定的 —— 这正是 overhaul-plan 症状 D-3
     #    「重跑理解丢学习历史」的根因。
     # 3. 度量层（阶段 3.14）需要按卡片聚合复习事件才能算保持率。
-    card_id: Mapped[Optional[str]] = mapped_column(
-        String, ForeignKey("knowledge_cards.id"), index=True, nullable=True
-    )
+    card_id: Mapped[Optional[str]] = mapped_column(String, ForeignKey("knowledge_cards.id"), index=True, nullable=True)
     # 来源笔记 ID（冗余）；物理删除笔记时置 NULL（悬挂保留），复习历史不因笔记删除而丢失
     note_id: Mapped[Optional[str]] = mapped_column(
         String, ForeignKey("notes.id", ondelete="SET NULL"), index=True, nullable=True
@@ -123,9 +120,7 @@ class ReviewLog(BaseModel):
     # 为什么不能从这里反推 quality：verdict→quality 的映射是**策略**，
     # 会随阈值调整而变；历史记录必须保留当时的判定结果，
     # 否则重算会改写历史（校准曲线正是靠"当时的判分"与"后来的表现"对比）。
-    grading_detail: Mapped[Optional[Dict[str, Any]]] = mapped_column(
-        "grading_detail", JSON, nullable=True
-    )
+    grading_detail: Mapped[Optional[Dict[str, Any]]] = mapped_column("grading_detail", JSON, nullable=True)
     time_spent_ms: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     # ---- 阶段 3.2 / 3.6：把复习记录做成**可分析的不可变事件流** ----
     #

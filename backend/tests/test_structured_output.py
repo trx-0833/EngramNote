@@ -28,8 +28,7 @@ from app.services.llm.structured import (
 class TestCardPoint:
     def test_valid_item_passes_untouched(self):
         out = validate_items(
-            [{"card_type": "formula", "title": "浮充", "content": "内容",
-              "source_text": "原文", "is_key_point": True}],
+            [{"card_type": "formula", "title": "浮充", "content": "内容", "source_text": "原文", "is_key_point": True}],
             CardPoint,
         )
         assert out.rejected_count == 0 and out.coerced_count == 0
@@ -88,8 +87,7 @@ class TestQuizQuestion:
     def test_options_string_is_normalized_to_list(self):
         """模型偶尔把 options 写成 JSON 字符串 —— 规范成列表（改造前是原样 json.dumps）"""
         out = validate_items(
-            [{"question": "Q", "answer": "A", "question_type": "choice",
-              "options": '["A. 1", "B. 2"]'}],
+            [{"question": "Q", "answer": "A", "question_type": "choice", "options": '["A. 1", "B. 2"]'}],
             QuizQuestion,
         )
         assert out.valid[0].options == ["A. 1", "B. 2"]
@@ -164,8 +162,7 @@ class TestRobustness:
         assert out.valid == [] and out.issues == [] and out.total == 0
 
     def test_extension_point_is_supported(self):
-        out = validate_items([{"card_type": "definition", "title": "T", "content": "C"}],
-                             ExtensionPoint)
+        out = validate_items([{"card_type": "definition", "title": "T", "content": "C"}], ExtensionPoint)
         assert len(out.valid) == 1
 
 
@@ -192,8 +189,15 @@ class TestGradeResultIsSpecial:
 
     def test_valid_grade_passes(self):
         out = validate_items(
-            [{"verdict": "partial", "missing_points": ["A"], "misconceptions": [],
-              "confidence": 0.7, "reason": "缺一点"}],
+            [
+                {
+                    "verdict": "partial",
+                    "missing_points": ["A"],
+                    "misconceptions": [],
+                    "confidence": 0.7,
+                    "reason": "缺一点",
+                }
+            ],
             GradeResult,
         )
         assert out.valid[0].verdict == "partial"
@@ -219,10 +223,24 @@ class TestWiring:
         return "\n".join(line.split("#", 1)[0] for line in src.splitlines())
 
     def test_card_intake_validates_before_the_gate(self):
+        """校验必须在**质量门之前**，且被修正的条目要上报
+
+        ⚠️ B4（2026-11-22）改写：原来钉的是字面量
+        `validate_items(knowledge_points, CardPoint`。B4 给这条调用加了一个
+        `rules=` 参数（C1/C4 的可判规则），调用被拆成多行 ⇒ 字面量失配，
+        但**语义没变**。这里改成断言"顺序"（校验出现在 `reject_reason` 之前），
+        比钉字面量更贴近这条用例真正要守的东西（见类说明）。
+        """
         src = self._src("app/services/card_intake_service.py")
-        assert "validate_items(knowledge_points, CardPoint" in src
-        assert "for item in validation.valid" in src
+        assert "validate_items(" in src and "CardPoint" in src
+        assert "reject_reason(point, config)" in src
+        assert src.index("validate_items(") < src.index("reject_reason(point, config)"), (
+            "校验跑在质量门之后了 —— 那样日志里给出的原因是「标题过短」而不是「缺 title」，排查方向会被指错"
+        )
+        assert "validation.valid" in src
         assert "outcome.coerced" in src, "被修正的条目没有被上报"
+        # B4：可判规则（C1/C4）必须真的被传进去，否则"改了提示词"与"没改"在数据上一样
+        assert "card_rule_factory" in src
 
     def test_quiz_path_validates_before_insert(self):
         src = self._src("app/tasks/understand_tasks.py")
@@ -240,15 +258,25 @@ class TestWiring:
         """拓展生成：缺标题不再被兜底成"未命名拓展知识点"（那会掩盖模型异常）"""
         src = self._src("app/services/knowledge_link_service.py")
         assert "validate_items(extensions, ExtensionPoint" in src
-        assert "未命名拓展知识点" not in src, (
-            "旧的兜底标题还在 —— 它会把'模型没按格式返回'变成一堆同名卡片"
-        )
+        assert "未命名拓展知识点" not in src, "旧的兜底标题还在 —— 它会把'模型没按格式返回'变成一堆同名卡片"
 
     def test_relation_path_validates_and_reports(self):
-        """关系推断：不合法的条目仍然丢弃，但必须**被报告**（改前完全静默）"""
+        """关系推断路径的接线守卫（2026-11-19 C1 后改判"已归档"）
+
+        `suggest_semantic_relations`（唯一的 `CardRelationPoint` 接线方）作为
+        孤儿端点的服务层随 C1 删除——身世与复活配方见
+        docs/orphan-endpoints-archive.md §2.4。这里改守两件事：
+        ① 死接线没有残尸（函数名与 validate_items 调用点一起消失）；
+        ② 共享校验模型 `CardRelationPoint` 仍在 llm/structured（复活时直接可用，
+        下方 test_relation_with_unknown_type_is_rejected 继续守它的行为）。
+        """
         src = self._src("app/services/graph_service.py")
-        assert "validate_items(relations, CardRelationPoint" in src
-        assert "valid_relation_types" not in src, "旧的手写枚举检查仍在（两套判定会漂移）"
+        assert "suggest_semantic_relations" not in src, (
+            "语义推断服务应已随孤儿端点归档——若复活请按档案 §2.4 的配方整体取回，别留残尸"
+        )
+        assert "validate_items(relations, CardRelationPoint" not in src, (
+            "校验接线还在但消费方已删——孤儿接线会让读者以为这条路还活着"
+        )
 
     def test_relation_with_unknown_type_is_rejected(self):
         """关系类型认不出来 → 丢弃（造一条错误的边会被用户当成事实）"""

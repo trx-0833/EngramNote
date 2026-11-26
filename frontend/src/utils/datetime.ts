@@ -58,3 +58,60 @@ export function formatTime(iso: string, locale: Locale = getCurrentLocale()): st
 export function formatMonthDay(date: Date, locale: Locale = getCurrentLocale()): string {
   return date.toLocaleDateString(locale, { month: 'long', day: 'numeric' });
 }
+
+/**
+ * 相对时间（体验微批 2026-11-21）：「刚刚」「3 分钟前」「2 小时前」「昨天」…
+ *
+ * ## 为什么加
+ *
+ * 用户看到 `2026/11/21 13:05:00 GMT+8` 需要心算"那是多久以前"，
+ * 而「2 小时前」一眼即懂。最近笔记、笔记列表这类高频浏览面
+ * 用相对时间比绝对时间降低一层认知负担。
+ *
+ * ## 降级规则
+ *
+ * - < 1 分钟 → 「刚刚」/ "just now"
+ * - < 1 小时 → 「N 分钟前」/ "N min ago"
+ * - < 24 小时 → 「N 小时前」/ "N hr ago"
+ * - 昨天 → 「昨天」/ "yesterday"
+ * - < 7 天 → 「N 天前」/ "N days ago"
+ * - ≥ 7 天 → 降回 `formatDate` 绝对日期（相对时间超过一周就不直观了）
+ *
+ * @param iso ISO 8601 字符串（后端序列化，带 +00:00 偏移）
+ * @param locale 可选；默认取当前界面语言
+ */
+export function formatRelative(iso: string, locale: Locale = getCurrentLocale()): string {
+  const now = new Date();
+  const then = new Date(iso);
+  const diffMs = now.getTime() - then.getTime();
+
+  // 未来时间（时钟偏差或刚创建）不显示负数
+  if (diffMs < 60_000) {
+    return locale === 'zh-CN' ? '刚刚' : 'just now';
+  }
+
+  const diffMin = Math.floor(diffMs / 60_000);
+  if (diffMin < 60) {
+    return locale === 'zh-CN' ? `${diffMin} 分钟前` : `${diffMin} min ago`;
+  }
+
+  const diffHr = Math.floor(diffMin / 60);
+  if (diffHr < 24) {
+    return locale === 'zh-CN' ? `${diffHr} 小时前` : `${diffHr} hr ago`;
+  }
+
+  // 昨天判定：日历日差 1（不是 24-48h 窗口）
+  const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const startOfThen = new Date(then.getFullYear(), then.getMonth(), then.getDate());
+  const dayDiff = Math.floor((startOfToday.getTime() - startOfThen.getTime()) / 86_400_000);
+  if (dayDiff === 1) {
+    return locale === 'zh-CN' ? '昨天' : 'yesterday';
+  }
+
+  if (dayDiff < 7) {
+    return locale === 'zh-CN' ? `${dayDiff} 天前` : `${dayDiff} days ago`;
+  }
+
+  // ≥ 7 天 → 降回绝对日期
+  return formatDate(iso, locale);
+}

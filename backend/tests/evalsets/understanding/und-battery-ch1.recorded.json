@@ -1,0 +1,17 @@
+{
+  "case_id": "und-battery-ch1",
+  "content": "{\n  \"chapters\": [\n    {\n      \"chapter_title\": \"第一章 蓄电池基础概念\",\n      \"summary\": \"\",\n      \"points\": [\n        {\n          \"card_type\": \"concept\",\n          \"title\": \"浮充与均充的关系\",\n          \"content\": \"浮充和均充不是替代关系：日常运行依靠浮充维持，出现异常时才进行短时均充。\",\n          \"source_text\": \"两者不是替代关系：日常靠浮充维持，异常时才短时均充。\"\n        },\n        {\n          \"card_type\": \"qa\",\n          \"title\": \"浮充和均充能否互相替代\",\n          \"content\": \"问：浮充和均充能否互相替代？答：不能。两者不是替代关系，日常靠浮充维持，异常时才短时均充。\",\n          \"source_text\": \"两者不是替代关系：日常靠浮充维持，异常时才短时均充。\"\n        },\n        {\n          \"card_type\": \"definition\",\n          \"title\": \"均充的定义\",\n          \"content\": \"均充是短时提高电压的补充充电方式，用于消除硫化、恢复容量。\",\n          \"source_text\": \"均充则是短时提高电压的补充充电，用于消除硫化、恢复容量。\"\n        },\n        {\n          \"card_type\": \"concept\",\n          \"title\": \"均充的运行特点\",\n          \"content\": \"均充属于短时提高电压的补充充电，主要作用是消除硫化并恢复容量。\",\n          \"source_text\": \"均充则是短时提高电压的补充充电，用于消除硫化、恢复容量。\"\n        },\n        {\n          \"card_type\": \"concept\",\n          \"title\": \"浮充的运行特点\",\n          \"content\": \"浮充属于长期恒压运行方式，主要作用是补偿蓄电池自放电并保持端电压恒定。\",\n          \"source_text\": \"浮充是蓄电池的一种长期恒压运行方式，用于补偿自放电，端电压保持恒定。\"\n        },\n        {\n          \"card_type\": \"definition\",\n          \"title\": \"浮充的定义（冒烟改）\",\n          \"content\": \"浮充是蓄电池的一种长期恒压运行方式，用于补偿自放电，并使端电压保持恒定。\",\n          \"source_text\": \"浮充是蓄电池的一种长期恒压运行方式，用于补偿自放电，端电压保持恒定。\"\n        }\n      ]\n    }\n  ]\n}",
+  "extra": {
+    "note": "从真库 knowledge_cards 行还原（行本身由 v1 提示词的真实调用产出）",
+    "point_count": 6
+  },
+  "finish_reason": "",
+  "latency_ms": null,
+  "messages_digest": "",
+  "model": "(见 llm_calls；卡片行本身就是真模型产物)",
+  "provenance": "db:knowledge_cards",
+  "provider": "deepseek",
+  "recorded_at": "2026-11-08 11:06:40",
+  "scene": "understanding_session",
+  "usage": {}
+}

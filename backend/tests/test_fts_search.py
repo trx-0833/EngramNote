@@ -55,10 +55,11 @@ class TestBigrams:
         from app.database import _bigrams_for_migration
 
         samples = [
-            "拉哇水电站装设多台水轮发电机组",
+            "示例水电站装设多台水轮发电机组",
             "含 空白 与\n换行",
             "英文 mixed 中文 123",
-            "", "甲",
+            "",
+            "甲",
             "500kV 配电装置运行技术标准",
         ]
         for s in samples:
@@ -114,9 +115,7 @@ class TestFtsSearch:
     """端到端：真实建表 + 写入 + 检索"""
 
     async def test_finds_matching_chunk(self, test_db):
-        uid, nid = await _make_note_with_chunks(
-            test_db, ["拉哇水电站装设多台水轮发电机组", "变电站直流系统浮充电压"]
-        )
+        uid, nid = await _make_note_with_chunks(test_db, ["示例水电站装设多台水轮发电机组", "变电站直流系统浮充电压"])
         async with test_db() as db:
             hits = await search_chunks_fts(db, "水轮发电机组", uid, top_k=5)
 
@@ -126,13 +125,22 @@ class TestFtsSearch:
 
     async def test_returns_positional_fields(self, test_db):
         """词法结果必须带定位字段（与向量路一致，融合层无需区分来源）"""
-        uid, _ = await _make_note_with_chunks(test_db, ["拉哇水电站装设机组"])
+        uid, _ = await _make_note_with_chunks(test_db, ["示例水电站装设机组"])
         async with test_db() as db:
             hits = await search_chunks_fts(db, "水电站", uid, top_k=5)
 
         assert hits
-        for key in ("chunk_id", "note_id", "content", "similarity",
-                    "char_start", "char_end", "heading_path", "line_start", "line_end"):
+        for key in (
+            "chunk_id",
+            "note_id",
+            "content",
+            "similarity",
+            "char_start",
+            "char_end",
+            "heading_path",
+            "line_start",
+            "line_end",
+        ):
             assert key in hits[0], f"缺少字段 {key}"
 
     async def test_rowid_join_is_correct(self, test_db):
@@ -142,28 +150,25 @@ class TestFtsSearch:
         返回 0 条。这条断言把"索引与正文真的关联上了"固定下来 ——
         只测"能搜到"不够，因为库小时可能碰巧对上。
         """
-        uid, _ = await _make_note_with_chunks(
-            test_db, [f"第{i}段内容包含关键词甲乙丙" for i in range(5)]
-        )
+        uid, _ = await _make_note_with_chunks(test_db, [f"第{i}段内容包含关键词甲乙丙" for i in range(5)])
         async with test_db() as db:
             # 直接验证 JOIN 计数与 FTS 自身计数一致
-            fts_only = (await db.execute(text(
-                f"SELECT COUNT(*) FROM {FTS_TABLE} WHERE {FTS_TABLE} MATCH '\"甲乙\"'"
-            ))).scalar()
-            joined = (await db.execute(text(
-                f"SELECT COUNT(*) FROM {FTS_TABLE} "
-                f"JOIN chunks c ON c.chunk_rowid = {FTS_TABLE}.rowid "
-                f"WHERE {FTS_TABLE} MATCH '\"甲乙\"'"
-            ))).scalar()
-            rowids = (await db.execute(text(
-                "SELECT chunk_rowid, COUNT(*) FROM chunks GROUP BY chunk_rowid"
-            ))).all()
+            fts_only = (
+                await db.execute(text(f"SELECT COUNT(*) FROM {FTS_TABLE} WHERE {FTS_TABLE} MATCH '\"甲乙\"'"))
+            ).scalar()
+            joined = (
+                await db.execute(
+                    text(
+                        f"SELECT COUNT(*) FROM {FTS_TABLE} "
+                        f"JOIN chunks c ON c.chunk_rowid = {FTS_TABLE}.rowid "
+                        f"WHERE {FTS_TABLE} MATCH '\"甲乙\"'"
+                    )
+                )
+            ).scalar()
+            rowids = (await db.execute(text("SELECT chunk_rowid, COUNT(*) FROM chunks GROUP BY chunk_rowid"))).all()
 
         assert fts_only and fts_only > 0, "FTS 索引里没有数据"
-        assert joined == fts_only, (
-            f"JOIN 后行数({joined}) 与 FTS 自身({fts_only}) 不一致 —— "
-            f"content_rowid 接线有问题"
-        )
+        assert joined == fts_only, f"JOIN 后行数({joined}) 与 FTS 自身({fts_only}) 不一致 —— content_rowid 接线有问题"
         # chunk_rowid 必须唯一（重复会让 JOIN 出笛卡尔积）
         for rid, cnt in rowids:
             assert cnt == 1, f"chunk_rowid={rid} 出现 {cnt} 次"
@@ -206,16 +211,12 @@ class TestFtsSearch:
             # 它还得是**真正的 rowid 别名**：FTS5 外部内容表的 content_rowid
             # 指向它，只有两者相等时索引与正文才稳定对应
             uid, _ = await _make_note_with_chunks(test_db, ["甲乙丙丁戊己庚辛"])
-            mismatch = (await db.execute(text(
-                "SELECT COUNT(*) FROM chunks WHERE chunk_rowid IS NOT rowid"
-            ))).scalar()
+            mismatch = (await db.execute(text("SELECT COUNT(*) FROM chunks WHERE chunk_rowid IS NOT rowid"))).scalar()
             assert mismatch == 0, (
                 f"{mismatch} 行的 chunk_rowid 与 rowid 不相等 —— "
                 f"它不是 rowid 别名，删除后 rowid 复用会让 FTS 指向错误的行"
             )
-            nulls = (await db.execute(text(
-                "SELECT COUNT(*) FROM chunks WHERE chunk_rowid IS NULL"
-            ))).scalar()
+            nulls = (await db.execute(text("SELECT COUNT(*) FROM chunks WHERE chunk_rowid IS NULL"))).scalar()
             assert nulls == 0, f"{nulls} 行的 chunk_rowid 为 NULL"
 
     async def test_isolated_per_user(self, test_db):
@@ -245,13 +246,11 @@ class TestFtsSearch:
             await db.commit()
 
         async with test_db() as db:
-            hits = await search_chunks_fts(
-                db, "回收站", uid, top_k=5, exclude_note_ids={nid}
-            )
+            hits = await search_chunks_fts(db, "回收站", uid, top_k=5, exclude_note_ids={nid})
         assert hits == []
 
     async def test_no_match_returns_empty_not_error(self, test_db):
-        uid, _ = await _make_note_with_chunks(test_db, ["拉哇水电站装设机组"])
+        uid, _ = await _make_note_with_chunks(test_db, ["示例水电站装设机组"])
         async with test_db() as db:
             hits = await search_chunks_fts(db, "完全不相干的外星词汇", uid, top_k=5)
         assert hits == []
@@ -267,8 +266,12 @@ class TestFtsSearch:
         # 用完全不同的内容重建
         async with test_db() as db:
             await index_note_chunks(
-                db, note_id=nid, user_id=uid,
-                text="替换后的内容戊己庚辛", source_path="x.md", chunk_size=500,
+                db,
+                note_id=nid,
+                user_id=uid,
+                text="替换后的内容戊己庚辛",
+                source_path="x.md",
+                chunk_size=500,
             )
             await db.commit()
 
@@ -284,8 +287,10 @@ class TestFtsSearch:
 # 辅助
 # ---------------------------------------------------------------------------
 
+
 async def _make_note_with_chunks(
-    session_factory, contents: list[str],
+    session_factory,
+    contents: list[str],
 ) -> tuple[str, str]:
     """建用户+笔记，并写入若干 chunk（含 FTS 索引）"""
     import uuid
@@ -299,22 +304,36 @@ async def _make_note_with_chunks(
     uid = str(uuid.uuid4())
     nid = str(uuid.uuid4())
     async with session_factory() as db:
-        await db.execute(insert(User).values(
-            id=uid, email=f"{uid[:8]}@example.com", username=f"u{uid[:8]}",
-            hashed_password="x", is_active=True,
-        ))
-        await db.execute(insert(Note).values(
-            id=nid, user_id=uid, title=f"笔记 {nid[:6]}",
-            source_type=SourceType.pdf.value, status=NoteStatus.cleaned.value,
-        ))
+        await db.execute(
+            insert(User).values(
+                id=uid,
+                email=f"{uid[:8]}@example.com",
+                username=f"u{uid[:8]}",
+                hashed_password="x",
+                is_active=True,
+            )
+        )
+        await db.execute(
+            insert(Note).values(
+                id=nid,
+                user_id=uid,
+                title=f"笔记 {nid[:6]}",
+                source_type=SourceType.pdf.value,
+                status=NoteStatus.cleaned.value,
+            )
+        )
         await db.commit()
 
     # 各段之间空行分隔，保证被切成多个 chunk
     text_content = "\n\n".join(contents)
     async with session_factory() as db:
         await index_note_chunks(
-            db, note_id=nid, user_id=uid, text=text_content,
-            source_path="x.md", chunk_size=200,
+            db,
+            note_id=nid,
+            user_id=uid,
+            text=text_content,
+            source_path="x.md",
+            chunk_size=200,
         )
         await db.commit()
     return uid, nid

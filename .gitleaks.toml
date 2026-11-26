@@ -4,7 +4,7 @@
 #
 # 启用：
 #   scoop install gitleaks
-#   cd D:\engramnote
+#   cd <REPO>
 #   gitleaks detect --no-banner --redacted --report-format json --report-path .tmp/gitleaks.json
 #
 # 第一次务必人工看一遍全历史结果：真阳性要处理（轮换密钥），

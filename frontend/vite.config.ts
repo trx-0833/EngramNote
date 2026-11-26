@@ -1,9 +1,35 @@
 /// <reference types="vitest/config" />
-import { defineConfig } from 'vite'
-import react from '@vitejs/plugin-react'
+import { defineConfig, type Plugin } from 'vite';
+import react from '@vitejs/plugin-react';
+
+/// C11（2026-11 审计 04-W05）：KaTeX 字体只留 woff2 ——
+/// 原始 CSS 为每个 @font-face 声明 woff2/woff/truetype 三种格式，构建产物
+/// 里三种字体各 20 份（总体积 ~1MB，ttf 单独占 ~0.5MB）。
+/// transform 阶段改写 CSS 在 Rolldown 的 CSS 管线下不可靠（实测 transform
+/// hook 对 `import 'katex/dist/katex.min.css'` 不生效），改为 generateBundle
+/// 阶段直接删除非 woff2 字体产物——不依赖 CSS 解析器。
+function katexWoff2Only(): Plugin {
+  return {
+    name: 'katex-woff2-only',
+    apply: 'build',
+    generateBundle(_options, bundle) {
+      let removed = 0;
+      for (const key of Object.keys(bundle)) {
+        // KaTeX 字体产物的文件名形如 `KaTeX_*-<hash>.ttf` / `.woff`
+        if (/KaTeX_.+\.(ttf|woff)$/.test(key)) {
+          delete bundle[key];
+          removed++;
+        }
+      }
+      if (removed > 0) {
+        console.log(`[katex-woff2-only] 已移除 ${removed} 个非 woff2 字体产物`);
+      }
+    },
+  };
+}
 
 export default defineConfig({
-  plugins: [react()],
+  plugins: [react(), katexWoff2Only()],
   // 单元测试（Vitest + Testing Library + jsdom）
   //
   // ## 为什么现在才加
@@ -116,9 +142,7 @@ export default defineConfig({
             {
               name: 'react',
               test: (id: string) =>
-                id.includes('/react/') ||
-                id.includes('/react-dom/') ||
-                id.includes('react-router'),
+                id.includes('/react/') || id.includes('/react-dom/') || id.includes('react-router'),
             },
           ],
         },
@@ -127,4 +151,4 @@ export default defineConfig({
     // 单 chunk 超过 800KB 时给出警告（默认 500KB 对本项目偏严）
     chunkSizeWarningLimit: 800,
   },
-})
+});

@@ -51,8 +51,8 @@ import { ICONS } from './icons';
 const ICON_NAMES: IconName[] = [
   'dashboard',
   'today',
+  'review',
   'review-cards',
-  'daily',
   'projects',
   'assessment',
   'goals',

@@ -409,16 +409,17 @@ test.describe('全链路（真实后端 + 真实 LLM）', () => {
     const verdict = page.getByText(/回答正确|回答错误|请对照答案，给自己的回忆程度打分/);
     await expect(verdict.first()).toBeVisible({ timeout: 60_000 });
 
-    // 后端侧：这次提交真的落库了（复习历史里能看到）
-    const history = await apiFetch(page, '/api/review/history?page=1&page_size=5');
-    const items = (history.body as { items?: unknown[] })?.items ?? [];
-    if (items.length === 0) fail(`提交后复习历史为空：${JSON.stringify(history.body)}`);
-
+    // 后端侧：这次提交真的落库了（复习历史端点已随 C1 归档移除，
+    // 用 /api/review/stats 的计数证明持久化——today_done 因这次提交而 +1）
     const stats = await apiFetch(page, '/api/review/stats');
+    const statsBody = stats.body as { today_done?: number } | null;
+    if (!statsBody || !statsBody.today_done) {
+      fail(`提交后 stats.today_done 仍为空：${JSON.stringify(stats.body)}`);
+    }
+
     record('review', {
       quizId: state.quizId,
       verdictText: (await verdict.first().innerText()).trim(),
-      history: items[0],
       stats: stats.body,
     });
   });

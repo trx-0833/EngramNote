@@ -9,7 +9,7 @@
 #
 # 注册计划任务（每日 03:00）：
 #   schtasks /create /tn "EngramNote-Backup" ^
-#     /tr "powershell -NoProfile -File D:\engramnote\scripts\backup.ps1" /sc daily /st 03:00
+#     /tr "powershell -NoProfile -File <REPO>\scripts\backup.ps1" /sc daily /st 03:00
 #
 # 回滚：
 #   schtasks /delete /tn "EngramNote-Backup" /f
@@ -65,7 +65,7 @@ Write-Host "[backup] 复制完成，大小 $([math]::Round((Get-Item $target).Le
 # ---- 2. 完整性校验 ---------------------------------------------------------
 $python = $null
 foreach ($cand in @(
-    'D:\conda\envs\aiforlearn\python.exe',
+    '<PYTHON>',
     'D:\miniforge3\python.exe'
 )) {
     if (Test-Path $cand) { $python = $cand; break }

@@ -116,7 +116,7 @@ class TestAskEndpointWiring:
         from fastapi.testclient import TestClient
         from sqlalchemy import insert
 
-        from app.api import understanding
+        from app.api import qa_stream
         from app.main import app
         from app.models.user import User
 
@@ -142,7 +142,7 @@ class TestAskEndpointWiring:
                     "retrieval_status": "",
                 }
 
-        monkeypatch.setattr(understanding, "RAGService", _RAG)
+        monkeypatch.setattr(qa_stream, "RAGService", _RAG)
 
         with TestClient(app) as client:
             r = client.post(
@@ -158,7 +158,7 @@ class TestAskEndpointWiring:
         from fastapi.testclient import TestClient
         from sqlalchemy import insert
 
-        from app.api import understanding
+        from app.api import qa_stream
         from app.main import app
         from app.models.user import User
 
@@ -179,7 +179,7 @@ class TestAskEndpointWiring:
                 seen.update(kw)
                 return {"answer": "答", "sources": [], "provider": "s", "retrieval_status": ""}
 
-        monkeypatch.setattr(understanding, "RAGService", _RAG)
+        monkeypatch.setattr(qa_stream, "RAGService", _RAG)
 
         with TestClient(app) as client:
             r = client.post("/api/understanding/ask", json={"question": "问"}, headers=_auth(uid))

@@ -1120,29 +1120,6 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
-  '/api/graph/suggest-semantic': {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    get?: never;
-    put?: never;
-    /**
-     * Suggest Semantic Relations Api
-     * @description 触发语义关系推断（手动）
-     *
-     *     基于用户的所有知识卡片（限 100 张），用 LLM 推断 prerequisite/subsequent/contrast 关系。
-     *     已存在任何关系的卡片对会被跳过，不重复推断。
-     */
-    post: operations['suggest_semantic_relations_api_api_graph_suggest_semantic_post'];
-    delete?: never;
-    options?: never;
-    head?: never;
-    patch?: never;
-    trace?: never;
-  };
   '/api/graph/suggestions': {
     parameters: {
       query?: never;
@@ -1159,33 +1136,6 @@ export interface paths {
      *     需要生成新建议时，由前端显式调用 POST /suggest。
      */
     get: operations['get_suggestions_api_graph_suggestions_get'];
-    put?: never;
-    post?: never;
-    delete?: never;
-    options?: never;
-    head?: never;
-    patch?: never;
-    trace?: never;
-  };
-  '/api/knowledge/blind-spots': {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    /**
-     * List Blind Spots
-     * @description 查询当前用户的盲点卡片列表
-     *
-     *     支持按 link_id（笔记-资料关联）或 material_id（资料 ID）过滤。
-     *     由于 source_note_ids 为 JSON 列，采用先查全部盲点卡片再 Python 端过滤后切片分页的方式。
-     *
-     *     - link_id：查询 NoteMaterialLink（校验归属）→ 用 personal_note_id 与 material_note_id
-     *       过滤 source_note_ids 同时含两 ID 的卡片
-     *     - material_id：过滤 source_note_ids 包含该 ID 的卡片
-     */
-    get: operations['list_blind_spots_api_knowledge_blind_spots_get'];
     put?: never;
     post?: never;
     delete?: never;
@@ -1283,39 +1233,26 @@ export interface paths {
     put?: never;
     /**
      * Extract Combined Endpoint
-     * @description 手动触发笔记-资料联合分析
+     * @description 手动触发笔记-资料联合分析（**无前端入口，仅内部 / 脚本使用**）
      *
      *     调用 extract_combined 服务：内部会校验 link 归属（user_id），
      *     命中缓存则返回已有统计，否则重新提取常规知识点与盲点。
+     *
+     *     ⚠️ D4（2026-11-22）：**本端点刻意保留，但产品里没有任何入口**。
+     *     前端唯一的 wrapper（`api/knowledge.ts` 的 `extractCombined`）在 2026-11-19 的
+     *     C1 清理里就该被删掉，实际漏删了；D4 把那个 wrapper 删了。实测依据（三重独立证据，
+     *     见 `_agenttmp/ai-audit/01b-rebuttal.md` §D）：`blind_spot` 卡 0 张、
+     *     `regular` 3743 行 `source_note_ids` 全 NULL、账本无 `extract_combined` 桶
+     *     ⇒ **这条路径从未执行过**。
+     *
+     *     为什么不删端点：删了会改接口契约（112 paths），而它作为内部工具仍然可用
+     *     （提示词、服务、缓存签名、结构化校验都是完整的）。为什么摘掉提示词登记：
+     *     见 `prompts.COMBINED_ANALYSIS_SYSTEM_PROMPT` 的注释（会造出永远 0 产出的假警报）。
      *
      *     Raises:
      *         AppError: 联合分析失败（如关联不存在、内容为空等）（COMBINED_EXTRACT_FAILED → 400）
      */
     post: operations['extract_combined_endpoint_api_knowledge_links__link_id__extract_combined_post'];
-    delete?: never;
-    options?: never;
-    head?: never;
-    patch?: never;
-    trace?: never;
-  };
-  '/api/knowledge/mastery': {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    /**
-     * Mastery Overview
-     * @description 查询当前用户的知识卡片掌握度概览
-     *
-     *     按 mastery_level ASC 排序（掌握度低的在前，便于关注薄弱点）。
-     *     total 与 average_mastery 基于全部匹配卡片计算（非仅当前页）。
-     *     review_count 通过一次性 group_by 查询每张卡片下的 QuizItem 数量。
-     */
-    get: operations['mastery_overview_api_knowledge_mastery_get'];
-    put?: never;
-    post?: never;
     delete?: never;
     options?: never;
     head?: never;
@@ -2546,28 +2483,6 @@ export interface paths {
     patch: operations['rename_qa_session_api_qa_sessions__session_id__patch'];
     trace?: never;
   };
-  '/api/qa/turns/{turn_id}/feedback': {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    get?: never;
-    put?: never;
-    /**
-     * Submit Turn Feedback
-     * @description B2：给某一轮回答点赞/踩（可取消）。
-     *
-     *     越权一律 404：既要挡住改别人的数据，也不要通过 403/404 的差异泄露"这条存在"。
-     */
-    post: operations['submit_turn_feedback_api_qa_turns__turn_id__feedback_post'];
-    delete?: never;
-    options?: never;
-    head?: never;
-    patch?: never;
-    trace?: never;
-  };
   '/api/report/daily': {
     parameters: {
       query?: never;
@@ -2582,38 +2497,6 @@ export interface paths {
      *     包含今日新掌握知识点数、复习时长、正确率、各题型正确率等。
      */
     get: operations['get_daily_report_api_report_daily_get'];
-    put?: never;
-    post?: never;
-    delete?: never;
-    options?: never;
-    head?: never;
-    patch?: never;
-    trace?: never;
-  };
-  '/api/report/learning-metrics': {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    /**
-     * Get Learning Metrics
-     * @description 获取学习度量（阶段 3.14）
-     *
-     *     返回四类度量与**数据质量说明**：
-     *
-     *     - `retention`：保持率曲线（复习后 t 天还能回忆的比例）
-     *     - `calibration`：校准曲线（自评说"想起来了"时是否真的想起来）
-     *     - `lapses`：遗忘分布（反复忘的卡片，leech 候选）
-     *     - `load` / `forecast`：未来到期量
-     *
-     *     **每个曲线都带 `insufficient_data` 与 `min_sample`。** 这不是可选装饰：
-     *     现场实测当前库里「间隔 > 0 的相邻复习对」为 0 条、自评样本为 0 条，
-     *     若只返回曲线数据，前端会画出空图或由噪声决定的假图。
-     *     `data_quality.notes` 直接给出面向用户的说明（缺什么、怎么才会有）。
-     */
-    get: operations['get_learning_metrics_api_report_learning_metrics_get'];
     put?: never;
     post?: never;
     delete?: never;
@@ -2765,28 +2648,6 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
-  '/api/review/history': {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    /**
-     * Get Review History
-     * @description 获取复习历史（分页）
-     *
-     *     按答题时间降序排列，最新的在前。
-     */
-    get: operations['get_review_history_api_review_history_get'];
-    put?: never;
-    post?: never;
-    delete?: never;
-    options?: never;
-    head?: never;
-    patch?: never;
-    trace?: never;
-  };
   '/api/review/quick/{note_id}': {
     parameters: {
       query?: never;
@@ -2801,6 +2662,7 @@ export interface paths {
      *     返回该笔记下当前用户的所有 QuizItem，
      *     不区分是否到期，方便用户上传后立即复习。
      *     回收站笔记不可快速复习（D1 决策：404 语义与资料不存在一致）。
+     *     **影子题不返回**（生成中/未转正的新题对用户不存在，见模块 docstring）。
      */
     get: operations['get_quick_review_api_review_quick__note_id__get'];
     put?: never;
@@ -2826,6 +2688,10 @@ export interface paths {
      *
      *     与普通复习提交不同，快速复习不受每日答题上限限制。
      *     用于"立即学习"场景，用户上传新文件后可立即复习。
+     *
+     *     影子题（生成中/未转正）**拒绝**（409 `REVIEW_QUIZ_NOT_READY`）：
+     *     静默成功会写出 `ReviewLog`，而转正删影子行时不会删它（NO ACTION 外键）
+     *     ⇒ 整笔转正回滚；同时"作答一道用户看不见的题"本身也不成立。
      */
     post: operations['submit_quick_review_answer_api_review_quick__note_id__submit_post'];
     delete?: never;
@@ -2939,6 +2805,98 @@ export interface paths {
      *     - `content.*`（输出语言、卡片上限、三条清洗开关）
      */
     patch: operations['patch_settings_api_settings_patch'];
+    trace?: never;
+  };
+  '/api/settings/backup-now': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Backup Now
+     * @description 触发一次备份（202：已触发，不代表已完成）
+     *
+     *     两条路径：
+     *
+     *     1. **优先 Celery**：`_dispatch_backup_task()` 派发既有的
+     *        `app.tasks.maintenance_tasks.backup_database`（Beat 每日 00:30 跑的
+     *        就是它），请求立即返回 `mode="queued"` + 任务句柄；
+     *     2. **broker 不可达时直连执行**：`run_scheduled_backup` 本来就是为
+     *        "没有请求上下文的 Beat"设计的同步函数，放进线程里跑一次即可。
+     *        它刻意不抛异常（返回 `ok=False` + error 字段），所以这里把
+     *        失败翻译成显式的 500 —— 用户点的是「立即备份」，静默失败
+     *        会让设置页的状态行永远不更新，比报错更糟。
+     *
+     *     冷却：同一用户 60 秒内只受理一次（`BACKUP_NOW_COOLDOWN_SECONDS`）。
+     *     备份是磁盘 I/O + `VACUUM INTO`，连点只会排队浪费写带宽。
+     */
+    post: operations['backup_now_api_settings_backup_now_post'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/settings/backup-status': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Get Backup Status
+     * @description 备份状态行（只读）
+     *
+     *     状态全部来自 `backup_service` 的既有产物（快照目录 + `_verify.json`），
+     *     不发明新存储。`status_summary` 里会做 `integrity_check` 与行数统计
+     *     （对没有校验记录的旧快照现场补验），是同步的磁盘/SQLite 活，
+     *     放进线程执行，不阻塞事件循环。
+     */
+    get: operations['get_backup_status_api_settings_backup_status_get'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/settings/export-all': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Export All Data
+     * @description 导出当前用户的**全部**数据为 ZIP（JSONL × 8 + manifest.json）
+     *
+     *     与 `GET /notes/export` 的分工：那边是**笔记正文**（给人读的 Markdown），
+     *     这边是**全部数据资产**（给搬走/离线分析的 JSONL，字段名跟数据库列，
+     *     向量列除外；复习记录全量）。内容与理由见
+     *     `services/full_export_service.py` 的模块 docstring。
+     *
+     *     文件名遵循 `docs/note-export.md` 的规则：`engramnote-full-export-<时间戳>`
+     *     走 `build_content_disposition`（sanitize 由它内部统一处理，扩展名 `.zip`
+     *     由本端点给出）。
+     *
+     *     ⚠️ `Content-Disposition` 不在 OpenAPI 契约里 —— 与单篇/批量笔记导出
+     *     同一性质（HTTP 头是 latin-1，中文走 RFC 5987 双写），前端运行时从头里
+     *     解析，见 `frontend/src/api/client.ts` 的 `downloadRequest`。
+     */
+    get: operations['export_all_data_api_settings_export_all_get'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
     trace?: never;
   };
   '/api/settings/usage': {
@@ -3067,11 +3025,13 @@ export interface paths {
      *     1. **解析/创建会话，读出最近 N 轮成功问答**（多轮，2026-11-13）
      *     2. 调用 rag_service.retrieve_context() 完成检索阶段（不调用 LLM）；
      *        追问时的检索词是"上一问 + 当前问"拼接的（否则"那它呢"检索不到）
-     *     3. 首事件下发 retrieval_status / provider / session_id / history_used
-     *     4. 复用与 rag_answer() 一致的 system prompt 构建 messages
-     *        （有历史时在末尾追加"事实以本轮资料为准"的硬指令）
+     *     3. 首事件下发 retrieval_status / provider / session_id / history_used / retrieved_any
+     *     4. **有据分支**与非流式 `rag_answer()` **共享同一段硬性规则常量**
+     *        （`prompts.RAG_ANSWER_HARD_RULES`，A1 收口 2026-11-22），各端点只追加自己的输出格式段；
+     *        有历史时在末尾追加"事实以本轮资料为准"的硬指令
      *     5. 调用 llm_service.chat_stream() 流式生成回答
-     *     6. 流式结束后发送 sources 与 done 事件，**并把这一轮落库**（成功/失败/中止三种都落）
+     *     6. 流式结束后发送 sources（带 `answer_grounded` + `citation_audit`）与 done 事件，
+     *        **并把这一轮落库**（成功/失败/中止三种都落，含 `prompt_version` 与引用审计）
      *
      *     SSE 事件格式：
      *     - event: meta    data: {"retrieval_status": "...", "provider": "...", "session_id": "...", "history_used": 2}
@@ -3331,11 +3291,18 @@ export interface paths {
      * Generate Questions
      * @description 触发题目生成
      *
-     *     ## `prompt_version`（A3′，2026-10-22）
+     *     ## `prompt_version`（A3′，2026-10-22；编号 2026-11-22 收口；B3 切版 2026-11-22）
      *
-     *     出题提示词有**三个并存版本**（`services/llm/prompts.py`）：
-     *     v1 = 只有选择题/只有 easy（改造前的行为，仍是服务端默认）、
-     *     v2 = 题型与难度可配、v3 = v2 + 出题质量规则。
+     *     出题提示词有**四个并存版本**（`services/llm/prompts.py`）：
+     *
+     *     | 参数 | 文本 | 用途 |
+     *     |---|---|---|
+     *     | `"1"` | v1：只有选择题 / 只有 easy（改造前的行为） | 历史对照，存量 2574 行 |
+     *     | `"4"` | v2：题型与难度可配 | A3′ 对照组 |
+     *     | `"5"` | v3：v2 + 出题质量规则 | A3′ 对照组 |
+     *     | `"6"` | v4：`tested_point` + 难度三特征 + `shortfall` 出口 | **当前服务端默认** |
+     *
+     *     `"2"` / `"3"` **不可用** —— 它们是 `rag_answer` 的版本号，版本号全局唯一。
      *
      *     它们同时存在而不是"改一次文本"的原因有两个：① 改了默认版就再也拿不到
      *     旧版的产物，**对比实验做不了**；② `prompt_version` 会按版本分组
@@ -3687,6 +3654,29 @@ export interface paths {
      *     **索引积压**（`index.pending_embeddings`：还没补向量的 chunk 数）同样是报告项：
      *     它说明检索质量暂时降级（这些内容只被 BM25 检索到），不说明实例坏了。
      *
+     *     **`checks` 里的三项（2026-11-23）**同样是报告项，且**各有独立的 status**：
+     *
+     *     - `embedding_model_degraded`：当前生效的嵌入模型是否已降级（读 worker 落盘的
+     *       选择记录，不在 `/ready` 里现算内存）；
+     *     - `chunks_missing_embedding`：一条向量都没有的 chunk 数（阈值
+     *       `ready_missing_embedding_warn_threshold`）；
+     *     - `shadow_orphans`：影子孤儿三桶计数。
+     *
+     *     三项都 `affects_readiness=False`：退化/脏数据 ≠ 不能干活，理由见各自 docstring。
+     *     只有"数据库连不上 / schema 没就绪"才 503 —— 与队列深度、索引积压同一条判据。
+     *
+     *     ## 2026-11-25：这三项**不再是没人读的字段**
+     *
+     *     改造前顶层 `status` 只由 `db_ok` 决定，于是三项算出来的 `backlog` /
+     *     `degraded` / `orphaned` / `unknown` 没有任何消费方（实测三种缺向量态
+     *     全部 200 + `ready`，而真库此刻模型就是降级的）。现在顶层是三态：
+     *
+     *     - `ready`（200）：库可用且 `checks_warnings == 0`；
+     *     - `warning`（**200**）：库可用但有非绿项，摘要见 `checks_summary`；
+     *     - `not_ready`（503）：库不可达或 schema 未就绪。
+     *
+     *     `warning` 仍是 200 是刻意的：退化/积压不该让实例被摘流量。
+     *
      *     不需要认证（探针不会带 Token），因此响应里只有稳定的状态与原因码，
      *     不含异常文本、库路径等内部信息。
      */
@@ -3958,6 +3948,48 @@ export interface components {
       uncovered_points?: string[] | null;
     };
     /**
+     * BackupNowResponse
+     * @description `POST /api/settings/backup-now`（202）：备份已触发
+     *
+     *     - `mode="queued"`：Celery broker 可达，任务已入队（`task_id` 为句柄）；
+     *       完成时间取决于 worker，前端应在稍后刷新状态行。
+     *     - `mode="completed"`：broker 不可达，回退为**请求内直连执行**，
+     *       `ok` 表明快照与完整性校验是否成功（失败时该端点直接抛错，不会
+     *       返回 `ok=false` —— 保留字段是为了让契约自解释）。
+     */
+    BackupNowResponse: {
+      /**
+       * Mode
+       * @enum {string}
+       */
+      mode: 'queued' | 'completed';
+      /** Ok */
+      ok?: boolean | null;
+      /** Task Id */
+      task_id?: string | null;
+    };
+    /**
+     * BackupStatusResponse
+     * @description `GET /api/settings/backup-status`：只读的备份状态行
+     *
+     *     - `last_success_at` 为**本地时间**的 ISO 字符串（快照目录名前缀
+     *       `%Y%m%d-%H%M%S` 的时间戳，与 `_verify.json` 的 `created_at` 同源）；
+     *       从未成功备份过时为 `null` —— 不用空串，让前端能区分"没有"与"未知"。
+     *     - `retention_keep` 是当前生效的保留份数（`backup_keep`，默认 14）。
+     */
+    BackupStatusResponse: {
+      /** Backup Dir */
+      backup_dir: string;
+      /** Last Success At */
+      last_success_at?: string | null;
+      /** Retention Keep */
+      retention_keep: number;
+      /** Snapshot Count */
+      snapshot_count: number;
+      /** Total Size Bytes */
+      total_size_bytes: number;
+    };
+    /**
      * BatchConfirmRequest
      * @description 批量确认建议关系请求
      */
@@ -3972,20 +4004,6 @@ export interface components {
     BatchRejectRequest: {
       /** Relation Ids */
       relation_ids: string[];
-    };
-    /**
-     * BlindSpotListResponse
-     * @description 盲点列表响应
-     */
-    BlindSpotListResponse: {
-      /** Items */
-      items: components['schemas']['KnowledgeCardResponse'][];
-      /** Page */
-      page: number;
-      /** Page Size */
-      page_size: number;
-      /** Total */
-      total: number;
     };
     /**
      * BlockOperationResponse
@@ -4045,60 +4063,6 @@ export interface components {
       note_role: string | null;
       /** Project Ids */
       project_ids?: string | null;
-    };
-    /**
-     * CalibrationCurve
-     * @description 校准曲线：说"想起来了"时是否真的想起来了
-     */
-    CalibrationCurve: {
-      /**
-       * Insufficient Data
-       * @default true
-       */
-      insufficient_data: boolean;
-      /**
-       * Min Sample
-       * @default 20
-       */
-      min_sample: number;
-      /**
-       * Sample Size
-       * @default 0
-       */
-      sample_size: number;
-      /** Tiers */
-      tiers?: components['schemas']['CalibrationTier'][];
-    };
-    /**
-     * CalibrationTier
-     * @description 校准曲线的一档
-     */
-    CalibrationTier: {
-      /**
-       * Actual Accuracy
-       * @description 实际观测到的正确率
-       */
-      actual_accuracy: number;
-      /**
-       * Passed
-       * @default 0
-       */
-      passed: number;
-      /**
-       * Predicted Accuracy
-       * @description 自评隐含的预期正确率
-       */
-      predicted_accuracy: number;
-      /**
-       * Self Rating
-       * @description 自评分（0/3/4/5）
-       */
-      self_rating: number;
-      /**
-       * Total
-       * @default 0
-       */
-      total: number;
     };
     /**
      * CancelResponse
@@ -4560,12 +4524,27 @@ export interface components {
      */
     ContentSourceInfo: {
       /**
+       * Current Version
+       * @description 登记表里的当前版本（`PROMPT_VERSIONS` 的值）
+       */
+      current_version?: string | null;
+      /**
        * Kind
        * @enum {string}
        */
       kind: 'card' | 'quiz';
       /** Prompt Name */
       prompt_name: string;
+      /**
+       * Target Table
+       * @description 写到哪张表（`knowledge_cards` / `quiz_items`）
+       */
+      target_table: string;
+      /**
+       * Versions
+       * @description 这条提示词**可能产出**的全部版本号（历史 + 当前 + 已排期）。一条提示词多版共存是为了让旧版可复现 —— 分桶时按 `versions` 归属，而不是只认当前版（否则切版那一刻存量行会失去生产者）
+       */
+      versions?: string[];
       /** What */
       what: string;
     };
@@ -4660,57 +4639,6 @@ export interface components {
       weak_point_count: number;
     };
     /**
-     * DataQuality
-     * @description 数据质量与局限说明
-     */
-    DataQuality: {
-      /**
-       * Card Level Reviews
-       * @default 0
-       */
-      card_level_reviews: number;
-      /**
-       * Distinct Items
-       * @default 0
-       */
-      distinct_items: number;
-      /**
-       * Min Sample
-       * @default 20
-       */
-      min_sample: number;
-      /**
-       * Notes
-       * @description 面向用户的说明：为什么某些曲线还没有数据、缺什么
-       */
-      notes?: string[];
-      /**
-       * Pairs With Time Gap
-       * @default 0
-       */
-      pairs_with_time_gap: number;
-      /**
-       * Review Pairs
-       * @default 0
-       */
-      review_pairs: number;
-      /**
-       * Self Rated Reviews
-       * @default 0
-       */
-      self_rated_reviews: number;
-      /**
-       * Total Reviews
-       * @default 0
-       */
-      total_reviews: number;
-      /**
-       * Tracked Items
-       * @default 0
-       */
-      tracked_items: number;
-    };
-    /**
      * DatabaseCheck
      * @description `/ready` 的数据库检查结果
      *
@@ -4782,8 +4710,11 @@ export interface components {
      * @description 到期题目响应
      */
     DueQuizResponse: {
-      /** Card Id */
-      card_id: string;
+      /**
+       * Card Id
+       * @description 来源知识卡片 id；`null` = 原卡片已被重建（链接失效），不是「这道题没有来源」。客户端应容忍 `null`。
+       */
+      card_id?: string | null;
       difficulty: components['schemas']['DifficultyLevel'];
       /**
        * Easiness Factor
@@ -4799,8 +4730,11 @@ export interface components {
       interval: number;
       /** Next Review At */
       next_review_at?: string | null;
-      /** Note Id */
-      note_id: string;
+      /**
+       * Note Id
+       * @description 来源笔记 id；`null` = 原笔记已被物理删除（题目保留、链接失效），不是「这道题没有来源」。客户端应容忍 `null`。
+       */
+      note_id?: string | null;
       /** Options */
       options?: string | null;
       /** Question */
@@ -4816,6 +4750,60 @@ export interface components {
        * @default 0
        */
       review_count: number;
+    };
+    /**
+     * EmbeddingModelHealth
+     * @description `/ready` 健康项：**当前生效的嵌入模型是否已降级**（任务 A）
+     *
+     *     ## 为什么它必须是独立一项，而不是塞进 `index.degraded` 那个布尔
+     *
+     *     `index.degraded` 判的是"**库里**是否混着多种模型/维度"（既成事实、跨模型余弦
+     *     无意义）；这一项判的是"**现在生效的模型**是不是配置的那一个"。两者可以同时为
+     *     False（库里全是一种模型，但那种模型就是降级的那个 —— 今天真库**恰好**全
+     *     `bge-m3`，所以这一项才是唯一能说出"worker 已经降级"的地方），也可以同时为
+     *     True。合成一个布尔就再也分不清"历史残留混存"与"当下降级"。
+     *
+     *     ## 数据来源（为什么不是现算内存）
+     *
+     *     读 **worker 落盘的选择记录**（`embedding_service.model_health_snapshot`）。
+     *     `/ready` 跑在 API 进程里，API 进程**从不加载**嵌入模型（模型隔离在 worker），
+     *     也从来没有那段内存 —— 在这里调 `psutil` 量的是另一台机器/另一个时刻的可用内存，
+     *     答的不是"worker 为什么降级"。
+     *
+     *     ## 为什么降级不判 not-ready（写在这里，别改成 503）
+     *
+     *     降级时应用**照样能用**：笔记、检索、问答都在，只是语义通道退化（新内容只有
+     *     词法通道看得见、跨模型向量不可比）。把它做成 503 的后果是可预见的 ——
+     *     低内存机器上的实例被负载均衡摘掉，用户拿到的是"服务不可用"，比"检索变差"
+     *     严重得多。这与"队列深度只报告不判定""索引积压只报告不判定"是同一条判据：
+     *     **退化 ≠ 坏**，`/ready` 的否答案只留给"数据库连不上 / schema 没就绪"。
+     */
+    EmbeddingModelHealth: {
+      /**
+       * Affects Readiness
+       * @default false
+       */
+      affects_readiness: boolean;
+      /** Available Memory Gb */
+      available_memory_gb?: number | null;
+      /** Configured Model */
+      configured_model: string;
+      /** Decided At */
+      decided_at?: string | null;
+      /** Degraded */
+      degraded?: boolean | null;
+      /** Effective Model */
+      effective_model?: string | null;
+      /** Min Free Memory Gb */
+      min_free_memory_gb?: number | null;
+      /** Reason */
+      reason: string;
+      /** Reason Code */
+      reason_code: string;
+      /** Source */
+      source: string;
+      /** Status */
+      status: string;
     };
     /**
      * ExtensionGenerateRequest
@@ -4955,34 +4943,6 @@ export interface components {
     FolderUpdate: {
       /** Name */
       name?: string | null;
-    };
-    /**
-     * Forecast
-     * @description 未来 30 天逐日到期量
-     */
-    Forecast: {
-      /**
-       * Beyond 30D
-       * @default 0
-       */
-      beyond_30d: number;
-      /** Daily */
-      daily?: components['schemas']['ForecastDay'][];
-      /**
-       * Overdue
-       * @default 0
-       */
-      overdue: number;
-    };
-    /**
-     * ForecastDay
-     * @description 某一天的到期量
-     */
-    ForecastDay: {
-      /** Count */
-      count: number;
-      /** Date */
-      date: string;
     };
     /**
      * GenerateQuestionsResponse
@@ -5502,8 +5462,11 @@ export interface components {
       metadata_?: {
         [key: string]: unknown;
       } | null;
-      /** Note Id */
-      note_id: string;
+      /**
+       * Note Id
+       * @description 来源笔记 id；`null` = 独立/提升卡片（原笔记已物理删除，卡片保留为图谱节点），不是「这张卡没有来源」。客户端应容忍 `null`。
+       */
+      note_id?: string | null;
       /**
        * Note Title
        * @default
@@ -5526,53 +5489,6 @@ export interface components {
       updated_at: string;
       /** User Id */
       user_id: string;
-    };
-    /**
-     * LapseDistribution
-     * @description 遗忘分布
-     */
-    LapseDistribution: {
-      /**
-       * Items
-       * @default 0
-       */
-      items: number;
-      /** Leech Candidates */
-      leech_candidates?: components['schemas']['LeechCandidate'][];
-      /**
-       * Max Consecutive Lapses
-       * @default 0
-       */
-      max_consecutive_lapses: number;
-      /**
-       * Threshold
-       * @default 8
-       */
-      threshold: number;
-    };
-    /**
-     * LearningMetricsResponse
-     * @description 学习度量汇总（阶段 3.14）
-     */
-    LearningMetricsResponse: {
-      calibration: components['schemas']['CalibrationCurve'];
-      data_quality: components['schemas']['DataQuality'];
-      forecast: components['schemas']['Forecast'];
-      lapses: components['schemas']['LapseDistribution'];
-      load: components['schemas']['ReviewLoad'];
-      retention: components['schemas']['RetentionCurve'];
-    };
-    /**
-     * LeechCandidate
-     * @description 顽固卡片候选
-     */
-    LeechCandidate: {
-      /** Consecutive Lapses */
-      consecutive_lapses: number;
-      /** Item Key */
-      item_key: string;
-      /** Total Reviews */
-      total_reviews: number;
     };
     /** LinkCreateRequest */
     LinkCreateRequest: {
@@ -5707,37 +5623,6 @@ export interface components {
       revoked: number;
     };
     /**
-     * MasteryOverviewItem
-     * @description 掌握度概览单项
-     */
-    MasteryOverviewItem: {
-      card_category: components['schemas']['CardCategory'];
-      /** Card Id */
-      card_id: string;
-      /** Is Difficulty */
-      is_difficulty: boolean;
-      /** Is Key Point */
-      is_key_point: boolean;
-      /** Mastery Level */
-      mastery_level: number;
-      /** Review Count */
-      review_count: number;
-      /** Title */
-      title: string;
-    };
-    /**
-     * MasteryOverviewResponse
-     * @description 掌握度概览响应
-     */
-    MasteryOverviewResponse: {
-      /** Average Mastery */
-      average_mastery: number;
-      /** Items */
-      items: components['schemas']['MasteryOverviewItem'][];
-      /** Total */
-      total: number;
-    };
-    /**
      * MessageResponse
      * @description 只带一句人类可读操作结果的响应
      *
@@ -5748,6 +5633,52 @@ export interface components {
     MessageResponse: {
       /** Message */
       message: string;
+    };
+    /**
+     * MissingEmbeddingHealth
+     * @description `/ready` 健康项：**一条向量都没有的 chunk 数**（任务 A）
+     *
+     *     ## 口径（与 `index.pending_embeddings` **故意不同**，不要互相换算）
+     *
+     *     | 项 | 数什么 | 排除什么 |
+     *     |---|---|---|
+     *     | `index.pending_embeddings` | "还要补多少活"：没算过 **或** 模型与配置不符 | **排除**回收站笔记的 chunk |
+     *     | `checks.chunks_missing_embedding` | "多少内容在向量通道里完全看不见"：`has_embedding=0` **或** `embedding IS NULL` | 什么都不排除（**含**回收站行） |
+     *
+     *     两个数字不相等不是 bug：一个回答调度器"还剩多少活"，一个回答"语义检索缺口
+     *     有多大"。混用会让"回收站里有 3 条没向量"看起来像"检索坏了"。
+     *
+     *     ## 阈值（`ready_missing_embedding_warn_threshold`，默认 100）
+     *
+     *     为什么是 100 而不是 0：补嵌入是 **beat 每 30 分钟一轮、单轮上限
+     *     `BACKFILL_ROUND_LIMIT=100` 条**（`tasks/celery_app.py:252-254`、
+     *     `tasks/embedding_tasks.py:557`）。刚导入一篇新笔记时这 100 条以内的缺口**只是
+     *     一轮内的正常滞后**，把它当告警等于让指标常在报警 —— 常在报警的指标没人看。
+     *     **超过一轮产能**才是"补不上"：那时缺口会持续增长，而本轮任务 A 的存在理由
+     *     正是这件事此前**没有任何用户可见面**。
+     *
+     *     ## 为什么它也不判 not-ready
+     *
+     *     缺向量说明"这些内容只被 BM25 检索到"，不说明实例不能服务（与
+     *     `index.pending_embeddings` 同一条判据）。真要说"坏"，坏的是补嵌入的产能，
+     *     不是这个 API 实例。
+     */
+    MissingEmbeddingHealth: {
+      /**
+       * Affects Readiness
+       * @default false
+       */
+      affects_readiness: boolean;
+      /** Count */
+      count?: number | null;
+      /** Reason */
+      reason: string;
+      /** Source */
+      source: string;
+      /** Status */
+      status: string;
+      /** Threshold */
+      threshold: number;
     };
     /**
      * NodeSubgraph
@@ -6369,6 +6300,13 @@ export interface components {
        * @description 数据里出现、登记表里没有的版本号
        */
       unregistered_versions_in_data?: components['schemas']['UnregisteredVersion'][];
+      /**
+       * Write Site Targets
+       * @description 源码里每一个 `prompt_version(...)` 写入点的目标表（D1a）。它让「写入点必须声明落点」这条断言**无例外**成立：写 `qa_turns` 的问答提示词不在 `content_sources` 里，但在这里
+       */
+      write_site_targets?: {
+        [key: string]: string;
+      };
     };
     /**
      * PromptVersionReportResponse
@@ -6583,17 +6521,6 @@ export interface components {
       suggestions: string[];
     };
     /**
-     * QATurnFeedbackRequest
-     * @description B2：对某一轮回答的反馈。
-     *
-     *     `None` = 取消反馈（用户点了已选中的按钮）；用字符串而不是布尔，
-     *     将来要加"中性""举报"不必再改列。
-     */
-    QATurnFeedbackRequest: {
-      /** Rating */
-      rating?: ('up' | 'down') | null;
-    };
-    /**
      * QATurnResponse
      * @description 一轮问答（历史详情里的条目）
      */
@@ -6793,8 +6720,11 @@ export interface components {
     QuizItemResponse: {
       /** Answer */
       answer: string;
-      /** Card Id */
-      card_id: string;
+      /**
+       * Card Id
+       * @description 来源知识卡片 id；`null` = 原卡片已被重建（链接失效），不是「这道题没有来源」。客户端应容忍 `null`。
+       */
+      card_id?: string | null;
       /**
        * Created At
        * Format: date-time
@@ -6809,8 +6739,11 @@ export interface components {
       metadata_?: {
         [key: string]: unknown;
       } | null;
-      /** Note Id */
-      note_id: string;
+      /**
+       * Note Id
+       * @description 来源笔记 id；`null` = 原笔记已被物理删除（题目保留、链接失效），不是「这道题没有来源」。客户端应容忍 `null`。
+       */
+      note_id?: string | null;
       /**
        * Note Title
        * @default
@@ -7005,22 +6938,47 @@ export interface components {
     /**
      * QuotaInfo
      * @description 当前业务日的配额状态（阶段 4.3）
+     *
+     *     ## `cost_limit` 只有一个含义：配置值（2026-11-25，成本审计）
+     *
+     *     改造前它在"金额上限无法执行"时被服务层置成 `0.0` —— 而本类上一版的说明写着
+     *     "0 = 不限"，于是**同一个 0 有两种解释**：没配 / 配了但失效。
+     *     现在 `cost_limit` 一律回配置值，"到底生效没有"只由 `cost_enforceable` 表达，
+     *     失效原因见 `reason` 与 `cost_coverage`。
      */
     QuotaInfo: {
       /**
+       * Cost Coverage
+       * @description 金额闸能覆盖的调用占比（0–1，`null` = 今日没有调用）。`1.0` 才代表'上限真的覆盖了今天全部调用'；小于 1 时 `reason` 里会写明还差多少
+       */
+      cost_coverage?: number | null;
+      /**
        * Cost Enforceable
-       * @description 金额上限是否**真的**在生效。为 false 表示配了金额上限但没配单价 ——此时它静默失效，只按 token 配额拦截。界面必须据此提示
+       * @description 金额上限是否**真的**在生效。为 false 有**四种**原因（都只按 token 配额拦截）：① 配了金额上限但没配单价；② 今日有算不出价的调用（`unpriced_calls>0`）；③ 今日有未归属的调用（`unattributed_calls>0`）；④ 今日账本跨币种。此时它静默失效，界面必须据此提示
        * @default true
        */
       cost_enforceable: boolean;
       /**
+       * Cost Estimated
+       * @description `cost_used` 里**属于估算**的部分（未定价行按现有价表折算）。它大于 0 说明闸在拦一个部分靠猜的数字 —— 方向是上界，但不是台账金额
+       * @default 0
+       */
+      cost_estimated: number;
+      /**
+       * Cost Known
+       * @description `cost_used` 里台账自己记着的部分
+       * @default 0
+       */
+      cost_known: number;
+      /**
        * Cost Limit
-       * @description 每日金额上限；0 = 不限
+       * @description 每日金额上限；0 = 不限（**只是没配**）。配了但当前不可执行时它**仍然**是这个数，别看它判断'生效没'——看 `cost_enforceable`
        * @default 0
        */
       cost_limit: number;
       /**
        * Cost Used
+       * @description 已用金额 = **闸值**（台账已知 + 未定价行估算）。⚠️ 2026-11-25 起它不再等于 `sum(cost)`：那样 `cost IS NULL` 的行贡献 0，闸会欠算（实测 10 倍）。台账自己的那部分见 `cost_known`
        * @default 0
        */
       cost_used: number;
@@ -7031,7 +6989,7 @@ export interface components {
       exceeded: boolean;
       /**
        * Reason
-       * @description 超限原因（中文，可直接展示）
+       * @description 超限原因（中文，可直接展示）；**失效原因也在这里**（不超限时也可能有值）—— 静默失效是这次审计要消灭的形态，别只在 `exceeded=True` 时才读它
        */
       reason?: string | null;
       /**
@@ -7045,6 +7003,44 @@ export interface components {
        * @default 0
        */
       tokens_used: number;
+      /**
+       * Unattributed Calls
+       * @description 今日**没有 `user_id`** 的调用数（全局口径：它们可能属于任何人）。`summarize_usage(user_id=…)` 看不见它们，所以对当前用户来说就是闸的盲区。>0 ⇒ `cost_enforceable=False`（真库实测这一类占全部调用行的 91.4%）
+       * @default 0
+       */
+      unattributed_calls: number;
+      /**
+       * Unattributed Tokens
+       * @description 上面那批调用占用的 token
+       * @default 0
+       */
+      unattributed_tokens: number;
+      /**
+       * Unpriced Calls
+       * @description 今日**连价都查不到**、因此没被算进 `cost_used` 的调用数。>0 ⇒ `cost_enforceable=False`（这些钱闸看不见）
+       * @default 0
+       */
+      unpriced_calls: number;
+    };
+    /**
+     * ReadinessChecks
+     * @description `/ready` 的**独立健康项**容器（每项都能单独告警，不合并成一个布尔）
+     *
+     *     三项的共同约定：
+     *
+     *     1. **独立**：各自有 `status` 与 `reason`（人读）/`reason_code`（稳定码），
+     *        看板可以只对其中一项报警；
+     *     2. **`affects_readiness` 恒为 False**：它们都是"退化"而不是"不能干活"，
+     *        状态码只由数据库决定（理由见各自 docstring）。2026-11-25 起它们**有**消费方：
+     *        任一项非 `ok` 都会让顶层 `status` 变成 `"warning"` + `checks_warnings > 0`
+     *        （仍 200）—— "不影响状态码"不等于"没人读"；
+     *     3. **测不到 ≠ 没问题**：读不到时是 `status="unknown"` + `count/degraded=None`，
+     *        不是 0 / False（与 `QueueDepth.depth` 记 None 而非 0 同一条原则）。
+     */
+    ReadinessChecks: {
+      chunks_missing_embedding: components['schemas']['MissingEmbeddingHealth'];
+      embedding_model_degraded: components['schemas']['EmbeddingModelHealth'];
+      shadow_orphans: components['schemas']['ShadowOrphanHealth'];
     };
     /**
      * ReadinessResponse
@@ -7052,10 +7048,48 @@ export interface components {
      *
      *     失败时保持同样的字段结构，探针与看板才能用一套解析逻辑同时处理两种情况
      *     （需要分支的只有 `status` 与状态码本身）。
+     *
+     *     `checks` 是 2026-11-23 新增的**三个独立健康项**（见 `ReadinessChecks`）：
+     *     它们全都 `affects_readiness=False` —— 只告警、不决定状态码。
+     *     `database` / `queue` / `index` 三段的形状**一个字都没动**（前端与看板兼容）。
+     *
+     *     ## `status` 自 2026-11-25 起是**三态**：`ready` / `warning` / `not_ready`
+     *
+     *     改造前它只有两态（`ready` / `not_ready`），且**只由 `db_ok` 决定**：
+     *     `checks` 里三项算出来的 `backlog` / `degraded` / `orphaned` / `unknown`
+     *     **没有任何消费方** —— 实测 `chunks_missing_embedding=0/100/471` 三态
+     *     全部 HTTP 200 + `status:"ready"`，而真库此刻 `embedding_model.json` 就是
+     *     `degraded:true`（`bge-m3` → `bge-small-zh-v1.5`，内存 2.73GB < 4.0GB）。
+     *     一个"永远绿"的顶层字段等于没有顶层字段，探针/看板的告警分支永远走不到。
+     *
+     *     现在：
+     *
+     *     | `status` | 状态码 | 何时 |
+     *     |---|---|---|
+     *     | `ready` | 200 | 库可用 **且** `checks_warnings == 0` |
+     *     | `warning` | **200** | 库可用，但有非绿健康项（退化/积压/孤儿/测不到） |
+     *     | `not_ready` | 503 | 库不可达或 schema 未就绪 |
+     *
+     *     ⚠️ `warning` **仍然 200**：这三项都是"退化"而不是"不能干活"
+     *     （与 `index.pending_embeddings`、队列深度同一条判据）。把它们做成 503
+     *     会让低内存机器被负载均衡摘掉 —— 那正是 2026-11-23 明确拒绝过的取舍。
+     *     `affects_readiness` 因此保持恒为 False（它表达的是"是否影响状态码"），
+     *     而"顶层有没有非绿信号"由 `checks_warnings` 承担 —— 两者不是同一件事。
      */
     ReadinessResponse: {
       /** App */
       app: string;
+      checks: components['schemas']['ReadinessChecks'];
+      /**
+       * Checks Summary
+       * @default
+       */
+      checks_summary: string;
+      /**
+       * Checks Warnings
+       * @default 0
+       */
+      checks_warnings: number;
       database: components['schemas']['DatabaseCheck'];
       index: components['schemas']['IndexBacklog'];
       queue: components['schemas']['QueueDepth'];
@@ -7078,6 +7112,12 @@ export interface components {
      * @description 状态一：**已登记但还没有数据**（刚升版本时最可操作的信号）
      */
     RegisteredWithoutData: {
+      /**
+       * Is Current
+       * @description 这条是不是该提示词的**当前**版本（否则是历史/已排期的版本）
+       * @default false
+       */
+      is_current: boolean;
       /**
        * Kind
        * @enum {string}
@@ -7198,126 +7238,6 @@ export interface components {
       renamed_to?: string | null;
     };
     /**
-     * RetentionBucket
-     * @description 保持率分桶
-     */
-    RetentionBucket: {
-      /**
-       * Label
-       * @description 可读区间名，如 '3-7天'
-       */
-      label: string;
-      /** Lower Days */
-      lower_days: number;
-      /**
-       * Passed
-       * @description 其中后续复习通过的次数
-       */
-      passed: number;
-      /**
-       * Retention
-       * @description 保持率百分比
-       */
-      retention: number;
-      /**
-       * Total
-       * @description 该桶的样本数
-       */
-      total: number;
-      /** Upper Days */
-      upper_days?: number | null;
-    };
-    /**
-     * RetentionCurve
-     * @description 保持率曲线
-     */
-    RetentionCurve: {
-      /** Buckets */
-      buckets?: components['schemas']['RetentionBucket'][];
-      /**
-       * Insufficient Data
-       * @default true
-       */
-      insufficient_data: boolean;
-      /**
-       * Min Sample
-       * @default 20
-       */
-      min_sample: number;
-      /**
-       * Sample Size
-       * @default 0
-       */
-      sample_size: number;
-    };
-    /**
-     * ReviewHistoryItem
-     * @description 复习历史条目
-     */
-    ReviewHistoryItem: {
-      /** Id */
-      id: string;
-      /** Is Correct */
-      is_correct: boolean;
-      /** Note Id */
-      note_id: string;
-      /** Quality */
-      quality: number;
-      /** Quiz Id */
-      quiz_id: string;
-      /** Review At */
-      review_at?: string | null;
-      /** Time Spent Ms */
-      time_spent_ms: number;
-      /** User Answer */
-      user_answer: string;
-    };
-    /**
-     * ReviewHistoryResponse
-     * @description 复习历史响应
-     */
-    ReviewHistoryResponse: {
-      /** Items */
-      items: components['schemas']['ReviewHistoryItem'][];
-      /** Page */
-      page: number;
-      /** Page Size */
-      page_size: number;
-      /** Total */
-      total: number;
-    };
-    /**
-     * ReviewLoad
-     * @description 复习负载（未来时间窗）
-     */
-    ReviewLoad: {
-      /**
-       * Beyond 30D
-       * @default 0
-       */
-      beyond_30d: number;
-      /**
-       * Due Now
-       * @default 0
-       */
-      due_now: number;
-      /**
-       * Next 24H
-       * @default 0
-       */
-      next_24h: number;
-      /**
-       * Next 30D
-       * @default 0
-       */
-      next_30d: number;
-      /**
-       * Next 7D
-       * @default 0
-       */
-      next_7d: number;
-    };
-    /**
      * ReviewStatsResponse
      * @description 复习统计响应
      */
@@ -7369,35 +7289,6 @@ export interface components {
       total_reviews: number;
     };
     /**
-     * SM2Info
-     * @description 调度结果（**当前生效算法**的输出）
-     *
-     *     ⚠️ 字段名 `sm2` 是历史遗留：阶段 3.6 之后调度默认由 FSRS-5 产生
-     *     （`config.review_scheduler` 可回退 SM-2），这里报告的是**实际生效的那个
-     *     算法**算出的间隔/次数/难度系数。改名会破坏前端契约，故保留字段名，
-     *     但不要再把它理解为"SM-2 的输出" —— 它已经是"调度器的输出"。
-     */
-    SM2Info: {
-      /** Easiness Factor */
-      easiness_factor: number;
-      /** Interval */
-      interval: number;
-      /** Next Review At */
-      next_review_at?: string | null;
-      /**
-       * Predicted Retention
-       * @description **复习前**模型预测的可回忆概率（0-1）。它解释间隔为什么是这个数：0.6 表示模型认为你已接近遗忘，因此这次答对后间隔会涨得更多。`null` 同 `rating`（SM-2 没有保持率模型，不编造数字）。
-       */
-      predicted_retention?: number | null;
-      /**
-       * Rating
-       * @description FSRS 评分档位 1-4（1=完全忘记 / 2=勉强想起 / 3=想起来了 / 4=轻松想起）。`null` 表示这次没有推进调度（占位提交），或走的是 SM-2 回退路径。
-       */
-      rating?: number | null;
-      /** Repetition */
-      repetition: number;
-    };
-    /**
      * ScanImportDetail
      * @description 扫描导入的单条新笔记信息
      */
@@ -7429,6 +7320,16 @@ export interface components {
       project_id: string;
       /** Project Name */
       project_name: string;
+      /**
+       * Rejected
+       * @default 0
+       */
+      rejected: number;
+      /**
+       * Rejected Details
+       * @default []
+       */
+      rejected_details: components['schemas']['ScanSkipDetail'][];
       /** Scanned */
       scanned: number;
       /** Skipped */
@@ -7457,28 +7358,34 @@ export interface components {
       reason: string;
     };
     /**
-     * SemanticRelationsResponse
-     * @description LLM 语义关系推断的结果
+     * SchedulerInfo
+     * @description 调度结果（**当前生效算法**的输出）
      *
-     *     出处：`graph_service.suggest_semantic_relations` 的两处 return
-     *     （`graph.py:300` 的端点直接原样转发）：
-     *
-     *     - 卡片不足 2 张：`{success: True, new_count: 0, skipped_count: 0, message: "卡片数量不足"}`
-     *     - 正常结束：`{success, new_count, skipped_count, message}`（message 是拼出来的中文摘要）
-     *
-     *     ⚠️ 这个端点在漂移报告里被记为 `SCHEMA_LOOSE`（`Dict[str, Any]` →
-     *     `additionalProperties: true`），它是本轮 22 个端点里唯一一个
-     *     "看着有声明、实际等于没声明"的。
+     *     ⚠️ 字段名 `sm2` 是历史遗留：阶段 3.6 之后调度默认由 FSRS-5 产生
+     *     （`config.review_scheduler` 可回退 SM-2），这里报告的是**实际生效的那个
+     *     算法**算出的间隔/次数/难度系数。改名会破坏前端契约，故保留字段名；
+     *     类名已于 2026-11-19（审计 02 §7.3 / C2）从 `SM2Info` 更正为
+     *     `SchedulerInfo`——它本来就是"调度器的输出"，不再是"SM-2 的输出"。
      */
-    SemanticRelationsResponse: {
-      /** Message */
-      message: string;
-      /** New Count */
-      new_count: number;
-      /** Skipped Count */
-      skipped_count: number;
-      /** Success */
-      success: boolean;
+    SchedulerInfo: {
+      /** Easiness Factor */
+      easiness_factor: number;
+      /** Interval */
+      interval: number;
+      /** Next Review At */
+      next_review_at?: string | null;
+      /**
+       * Predicted Retention
+       * @description **复习前**模型预测的可回忆概率（0-1）。它解释间隔为什么是这个数：0.6 表示模型认为你已接近遗忘，因此这次答对后间隔会涨得更多。`null` 同 `rating`（SM-2 没有保持率模型，不编造数字）。
+       */
+      predicted_retention?: number | null;
+      /**
+       * Rating
+       * @description FSRS 评分档位 1-4（1=完全忘记 / 2=勉强想起 / 3=想起来了 / 4=轻松想起）。`null` 表示这次没有推进调度（占位提交），或走的是 SM-2 回退路径。
+       */
+      rating?: number | null;
+      /** Repetition */
+      repetition: number;
     };
     /**
      * SettingsPatch
@@ -7509,6 +7416,55 @@ export interface components {
     /** SettingsUsageResponse */
     SettingsUsageResponse: {
       storage: components['schemas']['StorageUsage'];
+    };
+    /**
+     * ShadowOrphanHealth
+     * @description `/ready` 健康项：**影子孤儿**（任务 B）
+     *
+     *     ## 什么是影子孤儿（三桶，互不重叠）
+     *
+     *     | 桶 | 判定 | 为什么是孤儿 |
+     *     |---|---|---|
+     *     | `quizzes_without_note` | `is_shadow=1 AND note_id IS NULL` | 清理与转正**都按 note_id 走**，`note_id` 为 NULL 的题既不在删除集合里、也永远匹配不到任何一篇笔记 ⇒ 谁也删不掉它 |
+     *     | `cards_without_note` | `is_shadow=1 AND note_id IS NULL` | 同上：`cleanup_shadow_cards` / `promote_shadow_cards` 都要 note_id |
+     *     | `blocked_shadow_cards` | `is_shadow=1 AND note_id IS NOT NULL`，且名下挂着至少一道上面那种题 | 卡本身有 note_id，但 `cleanup_shadow_cards` 会把"挡路的题"算进来 ⇒ 这张卡**每轮都被跳过**，永久留在 `skipped_cards` 里 |
+     *
+     *     第三种是本轮新增的可见面：它是一张**看得见 note、却永远清不掉的影子卡**，
+     *     此前只能靠翻 worker 日志里的 `skipped_cards` 才发现。
+     *
+     *     ## `total` 的口径
+     *
+     *     `total = ① + ②`，即**可按 note_id 清理掉的行数**；`blocked_shadow_cards`
+     *     单独一列、**不**并入 `total`（那张卡本身有归属、也是用户看得见的行，并进来会让
+     *     这个数与本仓库 `scripts/audit_quiz_orphans.py` 的 `shadow_orphan_total`
+     *     —— 同样只数"题 + 卡" —— 对不上）。
+     *
+     *     ## 为什么也不判 not-ready
+     *
+     *     影子行对用户**不可见**（`review_service` 的到期查询过滤 `is_shadow`），
+     *     它们不改变任何用户可见结果，只污染"重跑理解的清理路径"。判 not-ready 会把
+     *     一次数据卫生问题升级成一次服务中断。
+     */
+    ShadowOrphanHealth: {
+      /**
+       * Affects Readiness
+       * @default false
+       */
+      affects_readiness: boolean;
+      /** Blocked Shadow Cards */
+      blocked_shadow_cards?: number | null;
+      /** Cards Without Note */
+      cards_without_note?: number | null;
+      /** Quizzes Without Note */
+      quizzes_without_note?: number | null;
+      /** Reason */
+      reason: string;
+      /** Source */
+      source: string;
+      /** Status */
+      status: string;
+      /** Total */
+      total?: number | null;
     };
     /**
      * SourceType
@@ -7642,7 +7598,7 @@ export interface components {
        * @description 本次提交携带的自评分；未自评时为 null
        */
       self_rating?: number | null;
-      sm2: components['schemas']['SM2Info'];
+      sm2: components['schemas']['SchedulerInfo'];
     };
     /**
      * SuggestedRelation
@@ -7955,7 +7911,7 @@ export interface components {
     UsageGroup: {
       /**
        * Cached Calls
-       * @description 命中响应缓存的次数（阶段 4.7）。这些调用**没有花钱**：它们的 total_tokens 与 cost 都记 0 —— 若把原始用量记下来，配额会把没花的钱算进去，变成「开了缓存反而更快被限流」
+       * @description 命中响应缓存的次数（阶段 4.7）。这些调用**没有花钱**：它们的 total_tokens 与 cost 都记 0 —— 若把原始用量记下来，配额会把没花的钱算进去，变成「开了缓存反而更快被限流」。**命中率请按这一列算**（`cached_calls / calls`）：A4 之后命中行保留**原 scene**，不再写成 `scene='cache_hit'` —— 按那个场景名统计会永远得到 0（真库曾有 1138 行因此不可归因）
        * @default 0
        */
       cached_calls: number;
@@ -7973,14 +7929,44 @@ export interface components {
       completion_tokens: number;
       /**
        * Cost
-       * @description 折算金额；见 cost_known_calls
+       * @description 折算金额。**单币种**时就是该币种的和（改造前的行为）；**同一组里出现多种币种时为 null** —— 跨币种不相加（没有汇率换算）；一行有价格的都没有时为 0.0（此时看 cost_known_calls，别把它读成「没花钱」）
        */
-      cost: number;
+      cost?: number | null;
+      /**
+       * Cost By Currency
+       * @description **金额的唯一真相**：`{"USD": 1.0, "CNY": 2.0}`，按 `llm_calls.currency` 分组。行上的 `currency` 为 NULL 的历史数据落进 `UNKNOWN` 桶。前端要展示金额时**优先读这里**（逐币种展示），不要拿 `cost` 去配一个币种标签
+       */
+      cost_by_currency?: {
+        [key: string]: number;
+      };
+      /**
+       * Cost Coverage
+       * @description 闸能覆盖的调用占比 `(calls - unpriced_calls) / calls`（`null` = 这一组没有调用）。**只有 1.0 才意味着金额口径完整**；缓存命中行算已覆盖（它们确定是 $0）
+       */
+      cost_coverage?: number | null;
+      /**
+       * Cost Estimated
+       * @description **估算**部分：`cost IS NULL`（非命中）的行按现有价表、按各自的调用时刻折算出来的金额。它**不在** `cost` 里（`cost` 是台账快照，不回填历史）—— 要回答'这一批调用到底花了多少'请用 `cost + cost_estimated`
+       * @default 0
+       */
+      cost_estimated: number | null;
+      /**
+       * Cost Free Calls
+       * @description `cost IS NULL` 且**命中响应缓存**的调用数 —— 这些行不花钱是**设计如此**（命中不发请求，记账入口把用量与金额一起置空），**不是**'价格未知'。2026-11-25 之前它与下一项混在同一个桶里：真库 2073 行 NULL 里有 1144 行是命中 ⇒ `cost_known_calls / calls` 报 47.8%，而真实的**价格完整性**是 76.6%，误读 28.8pp。价格完整性请按 `(calls - cost_unknown_calls) / calls` 算，或直接看 `cost_coverage`（它还同时扣掉'估算不出来'的行）
+       * @default 0
+       */
+      cost_free_calls: number;
       /**
        * Cost Known Calls
        * @description **有价格**的调用数。它小于 calls 时，cost 是不完整的
        */
       cost_known_calls: number;
+      /**
+       * Cost Unknown Calls
+       * @description `cost IS NULL` 且**不是**缓存命中的调用数 —— 这些是真的算不出钱：价表里没有这个 `(provider, model)`。三项互斥且合起来等于 `calls`
+       * @default 0
+       */
+      cost_unknown_calls: number;
       /**
        * Failed Calls
        * @description 其中的失败次数
@@ -7991,6 +7977,12 @@ export interface components {
        * @description 分组值；`day` 为日期字符串
        */
       key?: string | null;
+      /**
+       * Mixed Currency
+       * @description 这一组是否出现了**一种以上**币种。为 true 时 `cost` 一定是 null
+       * @default false
+       */
+      mixed_currency: boolean;
       /** Prompt Tokens */
       prompt_tokens: number;
       /**
@@ -8001,6 +7993,12 @@ export interface components {
       saved_tokens: number;
       /** Total Tokens */
       total_tokens: number;
+      /**
+       * Unpriced Calls
+       * @description 连价表里都没有价、**估算不出来**的调用数。为 0 时 `cost + cost_estimated` 才是完整金额；>0 时那部分钱没有任何数字能代表它（不是 0）
+       * @default 0
+       */
+      unpriced_calls: number;
     };
     /** UsageResponse */
     UsageResponse: {
@@ -8013,7 +8011,7 @@ export interface components {
       };
       /**
        * Currency
-       * @description 未配置价格时为 null（此时 cost 恒为 0，不可当真）
+       * @description **当前配置的 provider** 的币种（DeepSeek 官方牌价是 USD、GLM 是 CNY）。未配置价格且价表未命中时为 null。⚠️ 它**不是** `totals.cost` 的币种标签：账本里可能有历史行来自别的供应商，因此跨币种时 `totals.cost` 为 null、真相在 `totals.cost_by_currency` 里
        */
       currency?: string | null;
       /** Group By */
@@ -8024,10 +8022,44 @@ export interface components {
        */
       groups?: components['schemas']['UsageGroup'][];
       /**
+       * Price Cache Hit Configured
+       * @description **命中档**单价是否已知（价表里的 `cache_hit_per_1m`，或显式配置的 `LLM_PRICE_CACHE_HIT_INPUT_PER_1M`）。为 false 时命中那部分 token 按**同时段的未命中价**计 ⇒ `cost` 是**上界**（不拿 0 顶替、也不假装有折扣，见 `estimate_cost`）。为 true 时成本已按两档拆开，不再是上界 —— 界面/文档不该再把『缓存命中导致成本偏高』当成既有偏差。⚠️ 显式配置里这一档默认 0 = **没配**（不是'等于未命中价'）：0 走降级 + WARNING，>0 才置 true
+       * @default false
+       */
+      price_cache_hit_configured: boolean;
+      /**
+       * Price Checked At
+       * @description `price_source=default_table` 时的取证日期
+       */
+      price_checked_at?: string | null;
+      /**
        * Price Configured
-       * @description 是否配置了单价。为 false 时 `cost` 一律为 0，**不代表没花钱** —— 界面必须据此提示，不能直接显示 0 元
+       * @description 金额**能不能算出来**（显式单价 或 默认价表命中）。为 false 时 `cost_by_currency` 为空、`cost` 为 0，**不代表没花钱** —— 界面必须据此提示，不能直接显示 0 元
        */
       price_configured: boolean;
+      /**
+       * Price Note
+       * @description 计价口径的说明（峰时/谷时、免费模型、命中/未命中两档、未知原因…）。`cost` **是不是上界**由两个开关共同决定：`price_cache_hit_configured`（命中档已知？不知道 ⇒ 命中部分按同时段未命中价计，上界）与 `price_time_tiered`（有时段维度？有时段 ⇒ 按 `created_at` 分峰谷取价，**不是**上界；没有 ⇒ 单价与时刻无关）。两者都为 true 时 `cost` 就是精确值
+       */
+      price_note?: string | null;
+      /**
+       * Price Source
+       * @description 单价从哪来：`config`（自己配的 `LLM_PRICE_*`）｜`default_table`（内置默认价表，带来源 URL 与取证日期）｜`none`（未知）。**这个区别很重要**：`default_table` 是 2026-11-22 那天的公开牌价，会过时（命中档是 2026-11-23 在同一页面复核的）
+       * @default none
+       * @enum {string}
+       */
+      price_source: 'config' | 'default_table' | 'none';
+      /**
+       * Price Source Url
+       * @description `price_source=default_table` 时的牌价页面（可复核）
+       */
+      price_source_url?: string | null;
+      /**
+       * Price Time Tiered
+       * @description 单价是否**有两套时段价**（峰/谷）。为 true 时 `cost` 与调用时刻有关：每一行都按**它自己的 `created_at`**（记账时刻，UTC）落在峰时还是谷时取价，所以同一个月里峰时行与谷时行的单价可以不同（这是正确行为，不是漂移）。为 false 有两种来源，都**不该**被读成'价格未知'：① 显式配置（`LLM_PRICE_*` 只给一个价，与时刻无关）；② 该供应商没有峰谷分时（如智谱，价表里 `off_peak=None`）。判据规则：UTC 周一至周五的 `01:00-04:00` / `06:00-10:00`（左闭右开）为峰时，其余全为谷时 —— 见 `config.price_period_at`
+       * @default false
+       */
+      price_time_tiered: boolean;
       /** @description **今日**配额状态；与上面的 `days` 窗口是两个不同口径 */
       quota?: components['schemas']['QuotaInfo'];
       /**
@@ -9483,26 +9515,6 @@ export interface operations {
       };
     };
   };
-  suggest_semantic_relations_api_api_graph_suggest_semantic_post: {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    requestBody?: never;
-    responses: {
-      /** @description Successful Response */
-      200: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          'application/json': components['schemas']['SemanticRelationsResponse'];
-        };
-      };
-    };
-  };
   get_suggestions_api_graph_suggestions_get: {
     parameters: {
       query?: never;
@@ -9519,42 +9531,6 @@ export interface operations {
         };
         content: {
           'application/json': components['schemas']['SuggestedRelation'][];
-        };
-      };
-    };
-  };
-  list_blind_spots_api_knowledge_blind_spots_get: {
-    parameters: {
-      query?: {
-        /** @description 按笔记-资料关联过滤 */
-        link_id?: string | null;
-        /** @description 按资料 ID 过滤 source_note_ids */
-        material_id?: string | null;
-        page?: number;
-        page_size?: number;
-      };
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    requestBody?: never;
-    responses: {
-      /** @description Successful Response */
-      200: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          'application/json': components['schemas']['BlindSpotListResponse'];
-        };
-      };
-      /** @description Validation Error */
-      422: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          'application/json': components['schemas']['HTTPValidationError'];
         };
       };
     };
@@ -9678,40 +9654,6 @@ export interface operations {
         };
         content: {
           'application/json': components['schemas']['CombinedExtractResponse'];
-        };
-      };
-      /** @description Validation Error */
-      422: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          'application/json': components['schemas']['HTTPValidationError'];
-        };
-      };
-    };
-  };
-  mastery_overview_api_knowledge_mastery_get: {
-    parameters: {
-      query?: {
-        page?: number;
-        page_size?: number;
-        /** @description 按类别过滤：regular/blind_spot/extension */
-        card_category?: string | null;
-      };
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    requestBody?: never;
-    responses: {
-      /** @description Successful Response */
-      200: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          'application/json': components['schemas']['MasteryOverviewResponse'];
         };
       };
       /** @description Validation Error */
@@ -11118,39 +11060,6 @@ export interface operations {
       };
     };
   };
-  submit_turn_feedback_api_qa_turns__turn_id__feedback_post: {
-    parameters: {
-      query?: never;
-      header?: never;
-      path: {
-        turn_id: string;
-      };
-      cookie?: never;
-    };
-    requestBody: {
-      content: {
-        'application/json': components['schemas']['QATurnFeedbackRequest'];
-      };
-    };
-    responses: {
-      /** @description Successful Response */
-      204: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content?: never;
-      };
-      /** @description Validation Error */
-      422: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          'application/json': components['schemas']['HTTPValidationError'];
-        };
-      };
-    };
-  };
   get_daily_report_api_report_daily_get: {
     parameters: {
       query?: never;
@@ -11167,26 +11076,6 @@ export interface operations {
         };
         content: {
           'application/json': components['schemas']['DailyReportResponse'];
-        };
-      };
-    };
-  };
-  get_learning_metrics_api_report_learning_metrics_get: {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    requestBody?: never;
-    responses: {
-      /** @description Successful Response */
-      200: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          'application/json': components['schemas']['LearningMetricsResponse'];
         };
       };
     };
@@ -11326,38 +11215,6 @@ export interface operations {
         };
         content: {
           'application/json': components['schemas']['DueQuizListResponse'];
-        };
-      };
-      /** @description Validation Error */
-      422: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          'application/json': components['schemas']['HTTPValidationError'];
-        };
-      };
-    };
-  };
-  get_review_history_api_review_history_get: {
-    parameters: {
-      query?: {
-        page?: number;
-        page_size?: number;
-      };
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    requestBody?: never;
-    responses: {
-      /** @description Successful Response */
-      200: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          'application/json': components['schemas']['ReviewHistoryResponse'];
         };
       };
       /** @description Validation Error */
@@ -11560,6 +11417,64 @@ export interface operations {
         content: {
           'application/json': components['schemas']['HTTPValidationError'];
         };
+      };
+    };
+  };
+  backup_now_api_settings_backup_now_post: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      202: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['BackupNowResponse'];
+        };
+      };
+    };
+  };
+  get_backup_status_api_settings_backup_status_get: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['BackupStatusResponse'];
+        };
+      };
+    };
+  };
+  export_all_data_api_settings_export_all_get: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
       };
     };
   };
@@ -12109,7 +12024,7 @@ export interface operations {
         target_categories?: string[] | null;
         /** @description 目标难度倾向 */
         target_difficulty?: string | null;
-        /** @description 出题提示词版本（1/2/3）。留空用服务端默认版；A3′ 的三版对比靠它 */
+        /** @description 出题提示词版本（1/4/5/6）。留空用服务端默认版（现为 6）；A3′ 的三版对比靠它 */
         prompt_version?: string | null;
       };
       header?: never;

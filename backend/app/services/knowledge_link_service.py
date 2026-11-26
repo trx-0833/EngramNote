@@ -35,6 +35,7 @@ from ..schemas.knowledge import KnowledgeCardResponse
 from ..services.llm.prompts import prompt_version
 from ..services.llm.structured import CardPoint, ExtensionPoint, validate_items
 from ..services.llm_service import LLMService
+from ..utils.insert_order import newest_first
 from ..services.note_service import (
     get_clean_markdown_content,
     get_note_detail,
@@ -127,8 +128,21 @@ def _build_combined_card(
         is_key_point=bool(point.get("is_key_point", False)),
         is_difficulty=bool(point.get("is_difficulty", False)),
         source_note_ids=[material_id, personal_note_id],
-        # 阶段 4.6：联合分析卡由 `combined_analysis_session` 那条提示词产出
-        prompt_version=prompt_version("combined_analysis_session"),
+        # ⚠️ D4（2026-11-22）：**这里刻意不再写 `prompt_version`**。
+        #
+        # 原来这里写的是 `prompt_version(…)`、参数是 `combined_analysis_session` ——
+        # 而那条提示词已从 `PROMPT_VERSIONS` 摘除（它从未执行过，三重证据见
+        # `prompts.COMBINED_ANALYSIS_SYSTEM_PROMPT` 的注释）。留着那行会让卡片表
+        # 出现一批"版本号指向未登记提示词"的行 ⇒ 报表把它判成
+        # 「数据里有、登记表里没有 = 漂移」，凭空造出一条**无法解释**的告警。
+        #
+        # （上面刻意不写完整的调用串：`test_prompt_version_report.py` 的写入点扫描器
+        # 对源码做**字面量**匹配，注释里的完整调用会被它当成真实写入点。）
+        #
+        # 现在留 NULL。NULL 的语义是「未知」，不是「第一版」—— 与
+        # 「没配价格时 cost 记 NULL」同一条原则。这条路径仍是内部工具，
+        # 复活时请连同 `PROMPT_VERSIONS` 一起恢复这一行。
+        prompt_version=None,
     )
 
 
@@ -172,6 +186,50 @@ async def _delete_combined_cards(db: AsyncSession, user_id: str, personal_id: st
         await db.delete(card)
 
 
+async def _latest_combined_cache(
+    db: AsyncSession,
+    *,
+    user_id: str,
+    link_signature: str,
+) -> Optional[AssessmentResult]:
+    """`(user_id, link_signature)` 下**最新的**那条未失效联合分析缓存
+
+    ## 为什么"取最新一条"要单独成函数（2026-11-23，M1 P1）
+
+    同一处判定原先写在 `extract_combined` 的查询里，"第一行 = 最新一行"这个
+    前提只靠**注释**表达。而它是会错的：`created_at` 在本机 Windows 上的
+    粒度约 **15.6ms**，连着两次联合分析写出的缓存行可以是**逐字节相同**的
+    时刻。实测（真实 schema，三行同刻、行 id 与插入序反向）：
+    `ORDER BY created_at DESC` 走的是「SCAN + 临时 B 树排序」，并列时按
+    **扫描顺序（rowid 升序）** 输出 —— 于是 `.first()` 取到的是**最旧**的
+    那条缓存，用户拿到上一次的结果。加上 `rowid DESC` 之后取到的才是
+    最后插入的那条。
+
+    缓存的"哪一行"以前没有任何可观测差异（返回值里的计数是现算的），
+    抽成函数后至少**可以被直接断言** —— 这也让"同样的错"在下一次改造里
+    不必再靠人去读 SQL 才能发现。
+
+    Args:
+        db: 数据库会话
+        user_id: 用户 ID
+        link_signature: 资料-笔记配对的签名
+
+    Returns:
+        最新的一条缓存行；没有则 `None`。
+    """
+    result = await db.execute(
+        select(AssessmentResult)
+        .where(
+            AssessmentResult.user_id == user_id,
+            AssessmentResult.mode == AssessmentMode.combined_extract.value,
+            AssessmentResult.link_signature == link_signature,
+            AssessmentResult.is_stale == False,  # noqa: E712
+        )
+        .order_by(*newest_first(AssessmentResult.created_at))
+    )
+    return result.scalars().first()
+
+
 async def extract_combined(link_id: str, user_id: str, db: AsyncSession) -> Dict[str, Any]:
     """
     对笔记-资料配对执行联合分析，提取常规知识点与盲点
@@ -213,17 +271,10 @@ async def extract_combined(link_id: str, user_id: str, db: AsyncSession) -> Dict
     link_signature = compute_link_signature(material_id, personal_id)
 
     # 3. 缓存命中检查
-    cached_result = await db.execute(
-        select(AssessmentResult)
-        .where(
-            AssessmentResult.user_id == user_id,
-            AssessmentResult.mode == AssessmentMode.combined_extract.value,
-            AssessmentResult.link_signature == link_signature,
-            AssessmentResult.is_stale == False,  # noqa: E712
-        )
-        .order_by(AssessmentResult.created_at.desc())
-    )
-    cached = cached_result.scalars().first()
+    #
+    # "取最新一条"的唯一实现在 `_latest_combined_cache`（那里记着为什么不能只按
+    # `created_at` 排：同一刻度的并列行会取到**最旧**的那条缓存）。
+    cached = await _latest_combined_cache(db, user_id=user_id, link_signature=link_signature)
     if cached:
         regular_count, blind_spot_count = await _count_combined_cards(db, user_id, personal_id, material_id)
         logger.info(

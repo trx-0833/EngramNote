@@ -23,6 +23,8 @@ from .notes import router as notes_router
 from .upload import router as upload_router
 from .cleaning import router as cleaning_router
 from .understanding import router as understanding_router
+from .cards import router as understanding_cards_router
+from .qa_stream import router as understanding_qa_stream_router
 from .review import router as review_router
 from .quick_review import router as quick_review_router
 from .report import router as report_router
@@ -50,6 +52,13 @@ api_router.include_router(upload_router, prefix="/upload", tags=["上传"])
 api_router.include_router(cleaning_router, prefix="/cleaning", tags=["清洗"])
 # 注册理解模块路由，前缀 /understanding，OpenAPI 标签为"理解"
 api_router.include_router(understanding_router, prefix="/understanding", tags=["理解"])
+# 注册卡片与题目路由（C3 拆分自 understanding，URL 前缀不变，标签保持一致）。
+# ⚠️ 必须挂在 understanding_router 之后：`/{note_id}/cards` 要先于 `/cards/{card_id}`
+# 注册，否则 `/understanding/cards/cards` 这类请求会匹配错端点（拆分前同一文件内
+# 前者本来就先注册，顺序是行为的一部分）。
+api_router.include_router(understanding_cards_router, prefix="/understanding", tags=["理解"])
+# 注册问答与建议路由（C3 拆分自 understanding，URL 前缀不变，标签保持一致）
+api_router.include_router(understanding_qa_stream_router, prefix="/understanding", tags=["理解"])
 # 注册复习模块路由，前缀 /review，OpenAPI 标签为"复习"
 api_router.include_router(review_router, prefix="/review", tags=["复习"])
 # 注册快速复习路由，前缀 /review，OpenAPI 标签为"复习"

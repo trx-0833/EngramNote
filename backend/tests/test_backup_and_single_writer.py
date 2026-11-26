@@ -50,8 +50,8 @@ def backup_root(tmp_path, monkeypatch):
 # 1. 快照创建与校验
 # ---------------------------------------------------------------------------
 
-class TestSnapshot:
 
+class TestSnapshot:
     def test_snapshot_is_readable_and_verifiable(self, tmp_path, backup_root):
         db = tmp_path / "engramnote.db"
         import asyncio
@@ -59,7 +59,9 @@ class TestSnapshot:
         asyncio.run(_make_db(db))
 
         target = backup_service.create_snapshot(
-            db, label="unit", now=datetime(2026, 9, 11, 12, 0, 0),
+            db,
+            label="unit",
+            now=datetime(2026, 9, 11, 12, 0, 0),
         )
         assert target.exists()
         assert "unit" in target.parent.name
@@ -153,8 +155,8 @@ class TestSnapshot:
 # 2. 保留策略
 # ---------------------------------------------------------------------------
 
-class TestRetention:
 
+class TestRetention:
     def test_prune_keeps_newest(self, tmp_path, backup_root):
         import asyncio
 
@@ -164,7 +166,8 @@ class TestRetention:
         names = []
         for minute in range(5):
             target = backup_service.create_snapshot(
-                db, label=f"b{minute}",
+                db,
+                label=f"b{minute}",
                 now=datetime(2026, 9, 11, 12, minute, 0),
             )
             names.append(target.parent.name)
@@ -182,7 +185,8 @@ class TestRetention:
         asyncio.run(_make_db(db))
         for minute in range(3):
             backup_service.create_snapshot(
-                db, label=f"k{minute}",
+                db,
+                label=f"k{minute}",
                 now=datetime(2026, 9, 11, 12, minute, 0),
             )
         assert backup_service.prune_snapshots(0) == []
@@ -204,23 +208,22 @@ class TestRetention:
 
         for minute in range(2):
             backup_service.create_snapshot(
-                db, label=f"real{minute}",
+                db,
+                label=f"real{minute}",
                 now=datetime(2026, 9, 11, 12, minute, 0),
             )
 
         removed = backup_service.prune_snapshots(keep=1)
         assert len(removed) == 1
-        assert (backup_root / "00000000-000000-aaa").exists(), (
-            "无 db 快照的目录不应被计入选保留名额"
-        )
+        assert (backup_root / "00000000-000000-aaa").exists(), "无 db 快照的目录不应被计入选保留名额"
 
 
 # ---------------------------------------------------------------------------
 # 3. 定时备份入口
 # ---------------------------------------------------------------------------
 
-class TestScheduledBackup:
 
+class TestScheduledBackup:
     def test_run_scheduled_backup_succeeds(self, tmp_path, backup_root, monkeypatch):
         import asyncio
 
@@ -241,7 +244,8 @@ class TestScheduledBackup:
         返回结构化错误则能被日志和调用方直接读。
         """
         monkeypatch.setattr(
-            backup_service, "resolve_db_path",
+            backup_service,
+            "resolve_db_path",
             lambda explicit=None: tmp_path / "missing.db",
         )
         result = backup_service.run_scheduled_backup("daily")
@@ -250,6 +254,7 @@ class TestScheduledBackup:
 
     def test_unexpected_exception_is_captured(self, tmp_path, backup_root, monkeypatch):
         """任何异常都要被兜住并返回，绝不冒泡给 Beat"""
+
         def _boom(explicit=None):
             raise RuntimeError("磁盘满了")
 
@@ -263,8 +268,8 @@ class TestScheduledBackup:
 # 4. list_snapshots
 # ---------------------------------------------------------------------------
 
-class TestListing:
 
+class TestListing:
     def test_list_reports_snapshots_and_legacy_dirs(self, tmp_path, backup_root):
         import asyncio
 
@@ -284,6 +289,7 @@ class TestListing:
 # ---------------------------------------------------------------------------
 # 5. 单写者守卫（决策 D1=B / 方案 A）
 # ---------------------------------------------------------------------------
+
 
 class TestSingleWriterGuard:
     """SQLite 路线下唯一不可协商的约束：只允许一个写者"""
@@ -330,6 +336,39 @@ class TestSingleWriterGuard:
         with pytest.raises(RuntimeError):
             self._guard()()
 
+    def test_cli_workers_flag_is_rejected(self, monkeypatch):
+        """CLI 路径（2026-11 审计 06-Blocker）：`uvicorn app.main:app --workers 4`
+        不设置任何环境变量 —— 守卫必须从命令行参数里识别出多 worker。
+        文档（sqlite-single-writer.md:62-63）承诺"启动即失败"，此前实测静默放行。
+        """
+        import sys
+
+        monkeypatch.delenv("WEB_CONCURRENCY", raising=False)
+        monkeypatch.delenv("UVICORN_WORKERS", raising=False)
+        monkeypatch.setattr(sys, "argv", ["uvicorn", "app.main:app", "--workers", "4"])
+        with pytest.raises(RuntimeError) as excinfo:
+            self._guard()()
+        assert "SQLite" in str(excinfo.value)
+
+    def test_cli_workers_equals_form_is_rejected(self, monkeypatch):
+        """`--workers=16` 等号形态同样要拦"""
+        import sys
+
+        monkeypatch.delenv("WEB_CONCURRENCY", raising=False)
+        monkeypatch.delenv("UVICORN_WORKERS", raising=False)
+        monkeypatch.setattr(sys, "argv", ["uvicorn", "--workers=16"])
+        with pytest.raises(RuntimeError):
+            self._guard()()
+
+    def test_cli_without_workers_still_allows(self, monkeypatch):
+        """命令行没有 workers 参数时放行（如 pytest 自身的 argv）"""
+        import sys
+
+        monkeypatch.delenv("WEB_CONCURRENCY", raising=False)
+        monkeypatch.delenv("UVICORN_WORKERS", raising=False)
+        monkeypatch.setattr(sys, "argv", ["uvicorn", "app.main:app", "--port", "8001"])
+        self._guard()()
+
     def test_invalid_value_is_rejected(self, monkeypatch):
         """非整数值不能被静默忽略 —— 那等于守卫失效"""
         monkeypatch.setenv("WEB_CONCURRENCY", "auto")
@@ -355,8 +394,8 @@ class TestSingleWriterGuard:
 # 6. 备份任务注册
 # ---------------------------------------------------------------------------
 
-class TestCeleryWiring:
 
+class TestCeleryWiring:
     def test_backup_task_is_registered_and_scheduled(self):
         """备份必须真的挂在 Beat 上 —— 否则又回到"靠人记得跑" """
         from app.tasks.celery_app import celery_app
@@ -407,9 +446,7 @@ class TestCeleryWiring:
         assert conf.task_acks_late is True
         assert conf.task_time_limit and conf.task_time_limit > 0
         assert conf.task_soft_time_limit and conf.task_soft_time_limit > 0
-        assert conf.task_soft_time_limit < conf.task_time_limit, (
-            "soft limit 必须小于 hard limit，否则任务没有收尾机会"
-        )
+        assert conf.task_soft_time_limit < conf.task_time_limit, "soft limit 必须小于 hard limit，否则任务没有收尾机会"
 
     def test_broker_dir_matches_config(self):
         """broker 目录必须与 config 的权威来源一致
@@ -442,6 +479,4 @@ class TestCeleryWiring:
         from app.config import DATA_DIR
         from app.services.backup_service import BACKUP_ROOT
 
-        assert DATA_DIR not in BACKUP_ROOT.parents, (
-            f"备份目录 {BACKUP_ROOT} 位于数据目录 {DATA_DIR} 之内"
-        )
+        assert DATA_DIR not in BACKUP_ROOT.parents, f"备份目录 {BACKUP_ROOT} 位于数据目录 {DATA_DIR} 之内"

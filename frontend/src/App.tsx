@@ -12,7 +12,7 @@
  * 后果是"只想看仪表盘"的用户也要先下载并解析整个图谱引擎与高亮引擎。
  * 现改为按路由 React.lazy 懒加载；首屏只保留登录/仪表盘所需的代码。
  */
-import { lazy, Suspense, useState } from 'react';
+import { lazy, Suspense, useEffect, useState } from 'react';
 import { Routes, Route, Navigate, useLocation } from 'react-router-dom';
 import { AuthProvider, useAuth } from './contexts/AuthContext';
 import Sidebar from './components/Sidebar';
@@ -48,7 +48,6 @@ const TodayLearn = lazy(() => import('./pages/TodayLearn'));
 const Settings = lazy(() => import('./pages/Settings'));
 const QuickReview = lazy(() => import('./pages/QuickReview'));
 const CardReview = lazy(() => import('./pages/CardReview'));
-const DailyMaterials = lazy(() => import('./pages/DailyMaterials'));
 const Projects = lazy(() => import('./pages/Projects'));
 const LearningAssessment = lazy(() => import('./pages/LearningAssessment'));
 const LearningGoals = lazy(() => import('./pages/LearningGoals'));
@@ -185,6 +184,37 @@ function AppRoutes() {
   // i18n 阶段 1：汉堡菜单的可访问名
   const { t } = useTranslation();
 
+  // 体验微批（2026-11-21）：浏览器标签页标题随路由更新——
+  // 多标签页时不用猜哪个标签是哪个页面。
+  // 路由 → i18n 键查表；未登记的路径降回产品名（NotFound 也覆盖）。
+  useEffect(() => {
+    const path = location.pathname;
+    const titleKeys: Array<[RegExp, string]> = [
+      [/^\/$/, 'nav.dashboard'],
+      [/^\/today/, 'nav.today'],
+      [/^\/upload/, 'nav.upload'],
+      [/^\/review\/cards/, 'nav.reviewCards'],
+      [/^\/review\/quick\//, 'nav.review'],
+      [/^\/review/, 'nav.review'],
+      [/^\/projects/, 'nav.projects'],
+      [/^\/assessment/, 'nav.assessment'],
+      [/^\/goals/, 'nav.goals'],
+      [/^\/notes\//, 'nav.notes'],
+      [/^\/notes$/, 'nav.notes'],
+      [/^\/trash/, 'nav.trash'],
+      [/^\/cards\//, 'nav.cards'],
+      [/^\/cards$/, 'nav.cards'],
+      [/^\/graph/, 'nav.graph'],
+      [/^\/qa/, 'nav.qa'],
+      [/^\/questions/, 'nav.questions'],
+      [/^\/settings/, 'nav.settings'],
+    ];
+    const hit = titleKeys.find(([re]) => re.test(path));
+    // t() 收窄到 MessageKey 联合类型（上面的键全是已登记的 i18n 键）
+    const pageName = hit ? t(hit[1] as Parameters<typeof t>[0]) : '';
+    document.title = pageName ? `EngramNote · ${pageName}` : 'EngramNote';
+  }, [location.pathname, t]);
+
   if (!isAuthenticated) {
     return (
       <Routes>
@@ -246,7 +276,6 @@ function AppRoutes() {
                 <Route path="/qa" element={<QA />} />
                 <Route path="/review" element={<Review />} />
                 <Route path="/today" element={<TodayLearn />} />
-                <Route path="/daily" element={<DailyMaterials />} />
                 <Route path="/projects" element={<Projects />} />
                 <Route path="/review/quick/:noteId" element={<QuickReview />} />
                 {/* 卡片直接复习（阶段 3.12）：与答题复习是并行的两条路径 */}

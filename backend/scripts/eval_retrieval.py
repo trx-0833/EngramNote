@@ -85,9 +85,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."
 #: 太长会漏判（chunk 边界恰好切在中间）。30 是在本项目资料上的折中。
 FINGERPRINT_LEN = 30
 
-DEFAULT_DB = os.path.join(
-    os.path.dirname(os.path.abspath(__file__)), "..", "data", "db", "engramnote.db"
-)
+DEFAULT_DB = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "data", "db", "engramnote.db")
 #: 曾经还有一个 `DEFAULT_CHROMA`（`data/chroma/`）。Chroma 已按阶段 2.4 删除，
 #: 语料改从 `chunks` 表读（同一个 `--db`），因此这里不再有第二个路径常量。
 
@@ -95,6 +93,7 @@ DEFAULT_DB = os.path.join(
 # ---------------------------------------------------------------------------
 # 真值
 # ---------------------------------------------------------------------------
+
 
 def load_eval_set(db_path: str, limit: Optional[int] = None) -> List[Dict[str, Any]]:
     """从真实库读出 (问题, 原文真值) 评测集
@@ -154,7 +153,7 @@ def _char_ngrams(text: str, n: int = 3) -> set:
     t = _normalize(text)
     if len(t) <= n:
         return {t} if t else set()
-    return {t[i:i + n] for i in range(len(t) - n + 1)}
+    return {t[i : i + n] for i in range(len(t) - n + 1)}
 
 
 #: 短串回退分支的最小长度。低于此长度的检索内容**不参与**回退判定。
@@ -181,8 +180,8 @@ def _overlaps(expected: str, actual: str, n: int = FINGERPRINT_LEN) -> bool:
     ## 短串回退的边界（`MIN_SHORT_SIDE`）
 
     两侧都短于 n 时回退为"互相包含"判断。但一个过短的检索内容会因此
-    命中任何包含它的长真值 —— 例如 `"拉哇水电站"`（5 字）会命中
-    `"…拉哇水电站装设多台水轮发电机组…"`。这类"只取回了一个实体名"
+    命中任何包含它的长真值 —— 例如 `"示例水电站"`（5 字）会命中
+    `"…示例水电站装设多台水轮发电机组…"`。这类"只取回了一个实体名"
     的结果不该算作找到了答案。因此回退分支要求**两侧都 ≥ MIN_SHORT_SIDE**；
     更短的检索内容必须与真值逐字相等才算命中。
     这个边界由 `test_partial_overlap_below_threshold` 守着。
@@ -264,6 +263,7 @@ def _overlaps_loose(expected: str, actual: str) -> bool:
 # 语料
 # ---------------------------------------------------------------------------
 
+
 def _fetch_all(db_path: str, sql: str) -> List[tuple]:
     """只读执行一条查询
 
@@ -287,7 +287,9 @@ def _fetch_all(db_path: str, sql: str) -> List[tuple]:
 
 def load_card_corpus(db_path: str) -> List[Dict[str, Any]]:
     """卡片语料（= 线上 `_get_user_cards` 的等价查询，只取 5 列）"""
-    rows = _fetch_all(db_path, """
+    rows = _fetch_all(
+        db_path,
+        """
             SELECT kc.id, kc.note_id, kc.title, kc.content, kc.chapter_title
               FROM knowledge_cards kc
              WHERE kc.note_id IS NULL
@@ -295,10 +297,10 @@ def load_card_corpus(db_path: str) -> List[Dict[str, Any]]:
                      SELECT 1 FROM notes n
                       WHERE n.id = kc.note_id AND n.trashed_at IS NOT NULL
                    )
-        """)
+        """,
+    )
     return [
-        {"card_id": cid, "note_id": nid, "title": t or "",
-         "content": c or "", "chapter_title": ch}
+        {"card_id": cid, "note_id": nid, "title": t or "", "content": c or "", "chapter_title": ch}
         for cid, nid, t, c, ch in rows
     ]
 
@@ -329,7 +331,9 @@ def load_chunk_corpus(db_path: str) -> List[Dict[str, Any]]:
     `card_id` 为 None（chunk 不是卡片）；`title` / `chapter_title` 取
     `heading_path`，与线上 chunk 语料的映射相同（`chunk_service.py:220-222`）。
     """
-    rows = _fetch_all(db_path, """
+    rows = _fetch_all(
+        db_path,
+        """
             SELECT c.id, c.note_id, c.content, c.heading_path
               FROM chunks c
              WHERE c.content IS NOT NULL
@@ -339,7 +343,8 @@ def load_chunk_corpus(db_path: str) -> List[Dict[str, Any]]:
                       WHERE n.id = c.note_id AND n.trashed_at IS NULL
                    )
              ORDER BY c.note_id, c."index"
-        """)
+        """,
+    )
     return [
         {
             "card_id": None,
@@ -356,6 +361,7 @@ def load_chunk_corpus(db_path: str) -> List[Dict[str, Any]]:
 # ---------------------------------------------------------------------------
 # 指标
 # ---------------------------------------------------------------------------
+
 
 def evaluate(
     eval_set: List[Dict[str, Any]],
@@ -403,12 +409,14 @@ def evaluate(
             loose_only += 1
 
         if not s_rank:
-            missed.append({
-                "question": case["question"],
-                "expected_head": case["expected_text"].strip()[:60],
-                "loose_hit_rank": l_rank or None,
-                "got": [((r.get("content") or "").strip()[:40]) for r in results[:3]],
-            })
+            missed.append(
+                {
+                    "question": case["question"],
+                    "expected_head": case["expected_text"].strip()[:60],
+                    "loose_hit_rank": l_rank or None,
+                    "got": [((r.get("content") or "").strip()[:40]) for r in results[:3]],
+                }
+            )
 
     total = len(eval_set)
     return {
@@ -439,8 +447,7 @@ def _print_report(name: str, report: Dict[str, Any], top_k: int, show_missed: in
     print(f"  Recall@{top_k} 宽松 : {report['loose']['recall_at_k']:.2%}")
     print(f"  MRR 严格/宽松 : {report['strict']['mrr']:.4f} / {report['loose']['mrr']:.4f}")
     print(f"  无候选比例    : {report['empty_result_rate']:.2%}")
-    print(f"  严格未命中但宽松命中: {report['strict_miss_but_loose_hit']}"
-          f"（措辞/格式差异，非检索错误）")
+    print(f"  严格未命中但宽松命中: {report['strict_miss_but_loose_hit']}（措辞/格式差异，非检索错误）")
     missed = [m for m in (report.get("missed") or []) if not m.get("loose_hit_rank")]
     print(f"  两档都未命中  : {len(missed)}（真正的检索失败）")
     if show_missed and missed:
@@ -570,9 +577,7 @@ def main() -> int:
     if args.corpus in ("cards", "both"):
         cards = load_card_corpus(args.db)
         if not cards:
-            return _fail_empty_corpus(
-                "卡片", "knowledge_cards 表为空，或 --db 指向的库不对"
-            )
+            return _fail_empty_corpus("卡片", "knowledge_cards 表为空，或 --db 指向的库不对")
         index = RAGService.build_bm25_index(cards)
         report = evaluate(eval_set, cards, index, top_k=args.top_k)
         _print_report("卡片语料（当前线上）", report, args.top_k, args.show_missed)
@@ -597,11 +602,13 @@ def main() -> int:
         print("对比（原文 chunk 相对卡片语料）")
         print("=" * 70)
         for label in ("strict", "loose"):
-            print(f"  [{label}] Recall@{args.top_k}: "
-                  f"{c[label]['recall_at_k']:.2%} → {k[label]['recall_at_k']:.2%} "
-                  f"({k[label]['recall_at_k'] - c[label]['recall_at_k']:+.2%})   "
-                  f"MRR: {c[label]['mrr']:.4f} → {k[label]['mrr']:.4f} "
-                  f"({k[label]['mrr'] - c[label]['mrr']:+.4f})")
+            print(
+                f"  [{label}] Recall@{args.top_k}: "
+                f"{c[label]['recall_at_k']:.2%} → {k[label]['recall_at_k']:.2%} "
+                f"({k[label]['recall_at_k'] - c[label]['recall_at_k']:+.2%})   "
+                f"MRR: {c[label]['mrr']:.4f} → {k[label]['mrr']:.4f} "
+                f"({k[label]['mrr'] - c[label]['mrr']:+.4f})"
+            )
 
     if args.json:
         with open(args.json, "w", encoding="utf-8") as f:

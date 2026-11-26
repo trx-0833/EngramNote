@@ -66,6 +66,10 @@ NON_JSON_2XX = {
     # 「清空全部」（DELETE /api/qa/sessions）返回 JSON `{deleted}`，**不在**本表里
     # （用户需要看到清掉了几条，那是那次操作唯一的反馈）。
     ("DELETE", "/api/qa/sessions/{session_id}"),
+    # 全数据导出（2026-11-19）：`application/zip`（每实体一个 JSONL +
+    # manifest.json）。与上面两条导出同一性质 —— 媒体类型静态、如实声明，
+    # 文件名在 `Content-Disposition` 里，OpenAPI 表达不了。
+    ("GET", "/api/settings/export-all"),
 }
 
 #: 本轮补的 4 处"内层空壳"：字段本身必须指向一个 `$ref`，而不是

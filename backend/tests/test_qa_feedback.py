@@ -1,10 +1,10 @@
-"""B2（`qa_turns.feedback`）+ B4（`qa_turns.scope_json`）的用例。
+"""B2（`qa_turns.feedback` 列）+ B4（`qa_turns.scope_json` 列）的用例。
 
 两列都是**新加的表结构**（AGENTS §2：可空、旧行不回填、回退 = 保留列不读）。
-这里守三件事：
-- 反馈能写、能改、能取消；
-- **越权 404**（不泄露"这条存在但不是你的"）；
-- 迁移真的把两列加进了 `qa_turns`（防止"模型加了列但迁移漏了"）。
+2026-11-19 C1：feedback 的 HTTP 端点作为孤儿删除（前端按钮从未开工），
+但**列与模型字段保留**——这里继续守"迁移真的把两列加进了 qa_turns"
+（防止"模型加了列但迁移漏了"）。端点本身的用例（写/改/取消/越权 404/非法值
+422）随端点归档，复活配方见 docs/orphan-endpoints-archive.md §2.6。
 """
 
 from __future__ import annotations
@@ -49,70 +49,6 @@ def _auth(uid: str) -> dict:
     from app.services.auth_service import create_access_token
 
     return {"Authorization": f"Bearer {create_access_token(uid)}"}
-
-
-@pytest.mark.asyncio
-class TestFeedbackEndpoint:
-    async def test_set_change_and_clear(self, test_db):
-        """能写、能改、能取消（`rating: null`）"""
-        from fastapi.testclient import TestClient
-
-        from app.main import app
-
-        async with test_db() as db:
-            tid = await _seed_turn(db)
-
-        with TestClient(app) as client:
-            for body, expect in (({"rating": "up"}, "up"), ({"rating": "down"}, "down")):
-                r = client.post(f"/api/qa/turns/{tid}/feedback", json=body, headers=_auth(_ME))
-                assert r.status_code == 204, r.text
-                async with test_db() as db:
-                    row = (await db.execute(text("SELECT feedback FROM qa_turns WHERE id=:i"), {"i": tid})).first()
-                    assert row[0] == expect
-            # 取消
-            r = client.post(f"/api/qa/turns/{tid}/feedback", json={"rating": None}, headers=_auth(_ME))
-            assert r.status_code == 204
-            async with test_db() as db:
-                row = (await db.execute(text("SELECT feedback FROM qa_turns WHERE id=:i"), {"i": tid})).first()
-                assert row[0] is None
-
-    async def test_foreign_turn_is_not_found(self, test_db):
-        """越权必须是 404，不能 403（403 会泄露"这条存在"）"""
-        from fastapi.testclient import TestClient
-
-        from app.main import app
-
-        async with test_db() as db:
-            tid = await _seed_turn(db)
-
-        with TestClient(app) as client:
-            r = client.post(f"/api/qa/turns/{tid}/feedback", json={"rating": "up"}, headers=_auth(_OTHER))
-        assert r.status_code == 404, r.text
-        assert "QA_TURN_NOT_FOUND" in r.text
-
-    async def test_missing_turn_is_not_found(self, test_db):
-        from fastapi.testclient import TestClient
-
-        from app.main import app
-
-        async with test_db() as db:
-            await _seed_turn(db)
-
-        with TestClient(app) as client:
-            r = client.post("/api/qa/turns/nope/feedback", json={"rating": "up"}, headers=_auth(_ME))
-        assert r.status_code == 404
-
-    async def test_invalid_rating_is_rejected(self, test_db):
-        from fastapi.testclient import TestClient
-
-        from app.main import app
-
-        async with test_db() as db:
-            tid = await _seed_turn(db)
-
-        with TestClient(app) as client:
-            r = client.post(f"/api/qa/turns/{tid}/feedback", json={"rating": "meh"}, headers=_auth(_ME))
-        assert r.status_code == 422
 
 
 @pytest.mark.asyncio

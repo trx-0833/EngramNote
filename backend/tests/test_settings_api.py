@@ -6,6 +6,9 @@
 
 from types import SimpleNamespace
 
+import os
+from pathlib import Path
+
 from fastapi.testclient import TestClient
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -217,4 +220,142 @@ def test_env_defaults_are_clamped_to_api_ranges(test_db, monkeypatch):
     assert body["content"]["card_max_new_per_run"] == 50
 
 
+# ---------------------------------------------------------------------------
+# 备份状态 / 立即备份（2026-11-19，设置页「数据」组）
+#
+# 用户不走 /api/auth/register：注册端点限流 5/min 且全文件共用一个 IP
+# （_client 固定 198.51.100.23），上面的用例已经用掉 5 次名额；
+# 这里直接 ORM 建用户 + 签 token（与 test_note_export.py 同一手法）。
+# ---------------------------------------------------------------------------
 
+
+def _seed_direct_user(test_db) -> str:
+    import asyncio
+    import uuid as uuid_mod
+
+    from app.models.user import User
+
+    uid = str(uuid_mod.uuid4())
+
+    async def _seed():
+        async with test_db() as db:
+            db.add(
+                User(
+                    id=uid,
+                    email=f"{uid[:8]}@backup.test",
+                    username=f"bu{uid[:8]}",
+                    hashed_password="x",
+                    is_active=True,
+                )
+            )
+            await db.commit()
+
+    asyncio.run(_seed())
+    return uid
+
+
+def _direct_auth(user_id: str) -> dict[str, str]:
+    from app.services.auth_service import create_access_token
+
+    return {"Authorization": f"Bearer {create_access_token(user_id)}"}
+
+
+def _client_backup() -> TestClient:
+    # 独立 IP：与本文件其它用例的注册/登录限流桶互不影响
+    return TestClient(app, client=("198.51.100.25", 9233))
+
+
+def _test_db_path() -> Path:
+    return Path(os.environ["DATABASE_URL"].split("sqlite+aiosqlite:///")[-1])
+
+
+def test_backup_status_reports_snapshots(test_db, tmp_path, monkeypatch):
+    """状态行来自快照产物：份数 / 大小 / 最近成功时间 / 保留策略"""
+    from datetime import datetime
+
+    from app.services import backup_service
+
+    uid = _seed_direct_user(test_db)
+    monkeypatch.setattr(backup_service, "BACKUP_ROOT", tmp_path / "_backup")
+    # 在（被 fixture 隔离的）测试库上建一份真快照 —— 与 Beat 跑的是同一函数
+    backup_service.create_snapshot(_test_db_path(), label="daily", now=datetime(2026, 11, 18, 0, 30, 0))
+
+    resp = _client_backup().get("/api/settings/backup-status", headers=_direct_auth(uid))
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["snapshot_count"] == 1
+    assert body["total_size_bytes"] > 0
+    assert body["last_success_at"] == "2026-11-18T00:30:00"
+    assert body["retention_keep"] >= 1
+    assert str(tmp_path) in body["backup_dir"]
+
+
+def test_backup_status_with_no_snapshots(test_db, tmp_path, monkeypatch):
+    """从未备份过：份数 0 + last_success_at null（不是空串/假时间）"""
+    from app.services import backup_service
+
+    uid = _seed_direct_user(test_db)
+    monkeypatch.setattr(backup_service, "BACKUP_ROOT", tmp_path / "_backup")
+
+    resp = _client_backup().get("/api/settings/backup-status", headers=_direct_auth(uid))
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["snapshot_count"] == 0
+    assert body["total_size_bytes"] == 0
+    assert body["last_success_at"] is None
+
+
+def test_backup_now_queues_via_celery(test_db, monkeypatch):
+    """broker 可达：202 + 任务句柄，不落任何快照"""
+    monkeypatch.setattr(settings_api, "_dispatch_backup_task", lambda: "task-abc-123")
+    monkeypatch.setattr(settings_api, "_BACKUP_NOW_LAST_TRIGGER", {})
+
+    uid = _seed_direct_user(test_db)
+    resp = _client_backup().post("/api/settings/backup-now", headers=_direct_auth(uid))
+    assert resp.status_code == 202, resp.text
+    assert resp.json() == {"mode": "queued", "task_id": "task-abc-123", "ok": None}
+
+
+def test_backup_now_direct_fallback_creates_snapshot(test_db, tmp_path, monkeypatch):
+    """broker 不可达：直连执行，真的产出一份快照"""
+    from app.services import backup_service
+
+    monkeypatch.setattr(settings_api, "_dispatch_backup_task", lambda: None)
+    monkeypatch.setattr(settings_api, "_BACKUP_NOW_LAST_TRIGGER", {})
+    # 直连路径读的是 DEFAULT_DB（真实库）—— 测试里必须指回被隔离的测试库
+    monkeypatch.setattr(backup_service, "resolve_db_path", lambda explicit=None: _test_db_path())
+    monkeypatch.setattr(backup_service, "BACKUP_ROOT", tmp_path / "_backup")
+
+    uid = _seed_direct_user(test_db)
+    resp = _client_backup().post("/api/settings/backup-now", headers=_direct_auth(uid))
+    assert resp.status_code == 202, resp.text
+    assert resp.json()["mode"] == "completed"
+    assert resp.json()["ok"] is True
+
+    snapshots = list((tmp_path / "_backup").glob("*/engramnote.db"))
+    assert len(snapshots) == 1, "直连备份应产出一份快照"
+
+
+def test_backup_now_cooldown_returns_429(test_db, monkeypatch):
+    """温和上限：同一用户 60 秒内第二次触发 → 429"""
+    monkeypatch.setattr(settings_api, "_dispatch_backup_task", lambda: "task-1")
+    monkeypatch.setattr(settings_api, "_BACKUP_NOW_LAST_TRIGGER", {})
+
+    uid = _seed_direct_user(test_db)
+    client = _client_backup()
+    first = client.post("/api/settings/backup-now", headers=_direct_auth(uid))
+    assert first.status_code == 202
+
+    second = client.post("/api/settings/backup-now", headers=_direct_auth(uid))
+    assert second.status_code == 429
+    assert second.json()["error_code"] == "BACKUP_RATE_LIMITED"
+
+
+def test_backup_now_requires_authentication(test_db):
+    resp = _client_backup().post("/api/settings/backup-now")
+    assert resp.status_code == 401
+
+
+def test_backup_status_requires_authentication(test_db):
+    resp = _client_backup().get("/api/settings/backup-status")
+    assert resp.status_code == 401

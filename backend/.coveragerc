@@ -19,6 +19,10 @@ omit =
     app/test_support/*
     */__pycache__/*
     */.venv/*
+    # 归档代码（2026-11-22 D4）：`source = app` 会把**从未被导入**的文件也算进
+    # 分母（记 0% 覆盖）。`_archive/` 里的两个 service 已经没有任何生产导入方，
+    # 不 omit 就等于用死代码稀释 59% 门槛 —— 那会逼人去给归档代码写假测试。
+    app/services/_archive/*
 
 [report]
 exclude_lines =

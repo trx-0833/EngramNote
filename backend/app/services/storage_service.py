@@ -89,6 +89,15 @@ def _resolve_path(bucket: str, object_name: str) -> Path:
     return path
 
 
+def resolve_local_path(bucket: str, object_name: str) -> Path:
+    """object_name → 本地绝对路径（带路径遍历检查）的公开包装
+
+    供扫描导入等模块外调用方复用（2026-11 审计 03-V1：扫描入口此前
+    绕过统一上传闸门）；MinIO 模式下该路径通常不存在，调用方需自行判空。
+    """
+    return _resolve_path(bucket, object_name)
+
+
 def ensure_buckets_exist():
     """
     确保存储目录/存储桶存在
@@ -118,7 +127,8 @@ def ensure_project_dirs(prefix: str, subdirs=None):
         subdirs: 需要创建的子目录列表（默认 PROJECT_SUBDIRS）
     """
     from .vault_path import PROJECT_SUBDIRS as _DEFAULT_SUBDIRS
-    for subdir in (subdirs if subdirs is not None else _DEFAULT_SUBDIRS):
+
+    for subdir in subdirs if subdirs is not None else _DEFAULT_SUBDIRS:
         object_name = f"{prefix}/{subdir}/"
         if settings.storage_backend == "minio":
             # MinIO 无真实目录概念，写入一个占位对象使目录树在浏览器可见
@@ -144,12 +154,11 @@ def remove_project_dir(prefix: str):
     """
     if settings.storage_backend == "minio":
         from minio import DeleteObject
+
         client = _get_minio_client()
         objects = [
             DeleteObject(obj.object_name)
-            for obj in client.list_objects(
-                settings.minio_bucket_original, prefix=f"{prefix}/", recursive=True
-            )
+            for obj in client.list_objects(settings.minio_bucket_original, prefix=f"{prefix}/", recursive=True)
         ]
         if objects:
             client.remove_objects(settings.minio_bucket_original, objects)
@@ -161,6 +170,7 @@ def remove_project_dir(prefix: str):
         # 精确的路径包含判断，防止误删 Vault 根之外的目录
         if path != root_resolved and root_resolved in path.parents and path.exists():
             import shutil
+
             shutil.rmtree(path)
 
 
@@ -181,10 +191,8 @@ def list_source_files(prefix: str):
         client = _get_minio_client()
         source_prefix = f"{prefix}/source/"
         return [
-            (obj.object_name[len(source_prefix):], obj.size)
-            for obj in client.list_objects(
-                settings.minio_bucket_original, prefix=source_prefix, recursive=True
-            )
+            (obj.object_name[len(source_prefix) :], obj.size)
+            for obj in client.list_objects(settings.minio_bucket_original, prefix=source_prefix, recursive=True)
             if not obj.object_name.endswith("/") and not obj.object_name.endswith(".gitkeep")
         ]
     else:
@@ -232,8 +240,7 @@ def list_object_names(bucket: str, prefix: str = "") -> List[str]:
         return [
             obj.object_name
             for obj in client.list_objects(bucket, prefix=prefix, recursive=True)
-            if not obj.object_name.endswith("/")
-            and not obj.object_name.endswith(".gitkeep")
+            if not obj.object_name.endswith("/") and not obj.object_name.endswith(".gitkeep")
         ]
 
     root = _get_storage_root()
@@ -392,7 +399,9 @@ def delete_file(bucket: str, object_name: str):
                 raise
             logger.warning(
                 "删除文件失败，重试 %d/%d: %s",
-                attempt, DELETE_MAX_ATTEMPTS - 1, object_name,
+                attempt,
+                DELETE_MAX_ATTEMPTS - 1,
+                object_name,
             )
             time.sleep(DELETE_RETRY_DELAY_SECONDS)
 
@@ -410,6 +419,7 @@ def file_exists(bucket: str, object_name: str) -> bool:
     """
     if settings.storage_backend == "minio":
         from minio.error import S3Error
+
         try:
             client = _get_minio_client()
             client.stat_object(bucket, object_name)
@@ -420,8 +430,7 @@ def file_exists(bucket: str, object_name: str) -> bool:
         return _resolve_path(bucket, object_name).exists()
 
 
-def move_file(bucket: str, object_name: str, new_object_name: str,
-              content_type: str = "application/octet-stream"):
+def move_file(bucket: str, object_name: str, new_object_name: str, content_type: str = "application/octet-stream"):
     """
     在存储内移动对象（回收站移入/恢复的物理文件隔离搬家）
 
@@ -442,6 +451,7 @@ def move_file(bucket: str, object_name: str, new_object_name: str,
 
 
 # ===== 本地文件系统实现 =====
+
 
 def _upload_file_local(bucket: str, object_name: str, file_path: str):
     """本地模式：移动文件到存储目录（使用 os.replace 避免双份占用）"""
@@ -517,6 +527,7 @@ def _delete_file_local(bucket: str, object_name: str):
 
 # ===== MinIO 实现（保留，后续可切换） =====
 
+
 def _get_minio_client():
     """
     创建 MinIO 客户端实例
@@ -528,6 +539,7 @@ def _get_minio_client():
         Minio: MinIO 客户端实例
     """
     from minio import Minio
+
     return Minio(
         settings.minio_endpoint,
         access_key=settings.minio_access_key,
@@ -545,6 +557,7 @@ def _upload_file_minio(bucket: str, object_name: str, file_path: str, content_ty
 def _upload_bytes_minio(bucket: str, object_name: str, data: bytes, content_type: str):
     """MinIO 模式：通过字节数据上传对象"""
     from io import BytesIO
+
     client = _get_minio_client()
     client.put_object(bucket, object_name, BytesIO(data), length=len(data), content_type=content_type)
 
@@ -574,6 +587,7 @@ def _get_presigned_url_minio(bucket: str, object_name: str, expires_hours: int) 
     生成的 URL 在指定时间内可直接访问，无需认证。
     """
     from datetime import timedelta
+
     client = _get_minio_client()
     return client.presigned_get_object(bucket, object_name, expires=timedelta(hours=expires_hours))
 
@@ -587,6 +601,7 @@ def _delete_file_minio(bucket: str, object_name: str):
 def _move_file_minio(bucket: str, object_name: str, new_object_name: str):
     """MinIO 模式：copy_object + remove_object 服务端搬移（不拉取对象到内存）"""
     from minio import CopySource
+
     client = _get_minio_client()
     client.copy_object(bucket, new_object_name, CopySource(bucket, object_name))
     client.remove_object(bucket, object_name)

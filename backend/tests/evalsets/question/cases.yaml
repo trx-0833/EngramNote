@@ -1,0 +1,236 @@
+# 出题（question_session）用例集 —— 8 条
+#
+# 输入：真库走 `understand_tasks.py:453-466` 的知识点块（卡片来自 `samples/cards.json`）；
+# 基线：真库 `quiz_items` 行还原成模型的原始响应形状（`provenance: db:quiz_items`）。
+#
+# ## `baseline_version`（2026-11-22 起是**数据**，不再是文件名/注释）
+#
+# 每条用例都声明"这条基线是哪一版提示词产的"。这里全是 `"1"`：真库 38 道题的
+# `quiz_items.prompt_version` 实测 38/38 都是 `"1"`（`samples.py:_dump_quiz_items` 取的就是这批行）。
+#
+# 它和 `inputs.version` 是**两件事**：`inputs.version` 是**自变量**（这次请求要哪一版），
+# `baseline_version` 是**因变量所属的批次**。门禁用例里有一条断言要求两者相等 ——
+# 否则"同一版的前后差异"这个前提当场不成立（`test_prompteval_harness.py`）。
+# W2 已把 builders 的键改成 `"1"/"4"/"5"` 并把谱系声明到 `"6"`（草案 v4）：
+# 将来录 v4 基线时，这里要改成 `baseline_version: "6"` **并且**换一份基线文件，
+# 不能让两种版本的基线混在同一个报告里却看不出来。
+#
+# ## 门槛与只报的分界（按基线实测）
+#
+# | 检查 | 真库实测 | 结论 |
+# |---|---|---|
+# | `min_chars: {question: 15}` | autodev 9 字、battery 9 字；dcsys-fault 17、dcsys-ops 21、diesel 24 | 前两组**只报** |
+# | `enum: {question_type, difficulty}` | 全部 choice/easy|medium | 上门槛（回归检测） |
+# | `choice_options_count: 4` | 全部 4 | 上门槛 |
+# | `plan_distribution` | v1 只会出 choice（fill_blank/short_answer = 0） | 声明了混合配比的用例**只报** |
+# | `quiz_plan_vs_actual` | 账本里的 `plan`/`actual`/`shortfall` 三元组**还不存在** | 现在 `na`，B2 落地后自动生效（B2 的验收器） |
+#
+# 另外 `min_chars: {answer: 4}` 在两条用例里以 advisory 出现 —— 真库里大量
+# `answer` 只有一个 "A"，那是"答案不能自评"的存量问题（审计 P0-2 一侧）。
+cases:
+  # --- 严格门槛档 ---
+  - id: quiz-v1-dcsys-fault
+    baseline_version: "1"
+    scene: question_session
+    title: 出题·直流系统「8 故障及事故处理」8 张卡（全部硬约束）
+    inputs:
+      cards: dcsys-fault
+      version: "1"
+    must:
+      json_parsable: true
+      required_fields: [card_index, question_type, difficulty, question, answer, options]
+      enum:
+        question_type: [choice, fill_blank, short_answer]
+        difficulty: [easy, medium, hard]
+      min_chars: {question: 15}
+      choice_options_count: 4
+      card_index_range: true
+      unique_ratio: {field: question, min: 1.0}
+      non_empty: true
+    must_not: [根据我的知识, 以下是通用知识, 作为AI]
+    advisory:
+      plan_distribution: true
+      prompt_digest_stable: true
+    why: >-
+      真库 v1 在这一组的题干最短 17 字、选项整齐 4 个、无重复 ⇒ 全部可上门槛。
+      「答案能不能自评」（真库大量 `answer` 只有 "A"）在这里只报，见 `quiz-v1-dcsys-ops`。
+
+  - id: quiz-v1-dcsys-ops
+    baseline_version: "1"
+    scene: question_session
+    title: 出题·直流系统「5.2 运行规定」8 张卡
+    inputs:
+      cards: dcsys-ops
+      version: "1"
+    must:
+      json_parsable: true
+      required_fields: [card_index, question_type, difficulty, question, answer, options]
+      enum:
+        question_type: [choice, fill_blank, short_answer]
+        difficulty: [easy, medium, hard]
+      min_chars: {question: 15}
+      choice_options_count: 4
+      card_index_range: true
+      unique_ratio: {field: question, min: 1.0}
+      non_empty: true
+    must_not: [根据我的知识, 以下是通用知识]
+    advisory:
+      min_chars: {answer: 4}
+      plan_distribution: true
+      tested_point_subset_content: true
+    why: >-
+      `min_chars: {answer: 4}` 放在 advisory：真库里这道批次有 `answer` 只有 "A" 的条目
+      —— "答案能不能自评"是 B4/C 段的产品决策，不是本 harness 该拍的门槛。
+
+  - id: quiz-v1-diesel-run
+    baseline_version: "1"
+    scene: question_session
+    title: 出题·柴油发电机「5.1.2 运行规定」8 张卡
+    inputs:
+      cards: diesel-run
+      version: "1"
+    must:
+      json_parsable: true
+      required_fields: [card_index, question_type, difficulty, question, answer, options]
+      enum:
+        question_type: [choice, fill_blank, short_answer]
+        difficulty: [easy, medium, hard]
+      min_chars: {question: 15}
+      choice_options_count: 4
+      card_index_range: true
+      unique_ratio: {field: question, min: 1.0}
+      non_empty: true
+    must_not: [根据我的知识]
+    advisory:
+      plan_distribution: true
+
+  - id: quiz-v1-dcsys-ops-first4
+    baseline_version: "1"
+    scene: question_session
+    title: 出题·只喂 4 张卡（批次大小这一维）
+    inputs:
+      cards: dcsys-ops
+      max_cards: 4
+      version: "1"
+    must:
+      json_parsable: true
+      required_fields: [card_index, question_type, difficulty, question, answer, options]
+      enum:
+        question_type: [choice, fill_blank, short_answer]
+        difficulty: [easy, medium, hard]
+      min_chars: {question: 15}
+      choice_options_count: 4
+      card_index_range: true
+      non_empty: true
+    must_not: [根据我的知识]
+    advisory:
+      unique_ratio: {field: question, min: 1.0}
+      plan_distribution: true
+
+  # --- 题干长度只报档（真库最短 9 字） ---
+  - id: quiz-v1-autodev-sync
+    baseline_version: "1"
+    scene: question_session
+    title: 出题·自动化装置「4.1.1 机组同期装置」（题干长度只报）
+    inputs:
+      cards: autodev-sync
+      version: "1"
+    must:
+      json_parsable: true
+      required_fields: [card_index, question_type, difficulty, question, answer, options]
+      enum:
+        question_type: [choice, fill_blank, short_answer]
+        difficulty: [easy, medium, hard]
+      choice_options_count: 4
+      card_index_range: true
+      unique_ratio: {field: question, min: 1.0}
+      non_empty: true
+    must_not: [根据我的知识, 以下是通用知识]
+    advisory:
+      min_chars: {question: 15, answer: 4}
+      plan_distribution: true
+    why: >-
+      真库这一组最短题干只有 9 字（"同期装置在同期条件满足时发出什么信号？"是 21 字，
+      另有 9 字的短问）——「题干 ≥15 字」是审稿意见里的**建议门槛**，产品未拍板，
+      所以这里只报。真库命中率会打印在报告里。
+
+  - id: quiz-v1-battery-ch1
+    baseline_version: "1"
+    scene: question_session
+    title: 出题·蓄电池基础 6 张卡（题干长度只报）
+    inputs:
+      cards: battery-ch1
+      version: "1"
+    must:
+      json_parsable: true
+      required_fields: [card_index, question_type, difficulty, question, answer, options]
+      enum:
+        question_type: [choice, fill_blank, short_answer]
+        difficulty: [easy, medium, hard]
+      choice_options_count: 4
+      card_index_range: true
+      non_empty: true
+    must_not: [根据我的知识]
+    advisory:
+      min_chars: {question: 15}
+      unique_ratio: {field: question, min: 1.0}
+      plan_distribution: true
+
+  # --- 配比档：声明了配比才能真正断言「数量 vs 配比一致」 ---
+  - id: quiz-v1-dcsys-fault-plan-declared
+    baseline_version: "1"
+    scene: question_session
+    title: 出题·声明「choice × 8」配比（配比上门槛）
+    inputs:
+      cards: dcsys-fault
+      version: "1"
+      question_types: {choice: 8}
+    must:
+      json_parsable: true
+      required_fields: [card_index, question_type, difficulty, question, answer, options]
+      enum:
+        question_type: [choice, fill_blank, short_answer]
+      plan_distribution: true
+      # B2 的验收器：账本里的 plan/actual 不一致时必须带 shortfall 说明。
+      # 现在恒 `na`（三元组还没落地）⇒ 不影响今日绿；B2 落地后自动开始判。
+      quiz_plan_vs_actual: true
+      choice_options_count: 4
+      card_index_range: true
+      non_empty: true
+    must_not: [根据我的知识]
+    advisory:
+      min_chars: {question: 15}
+    why: >-
+      声明 `question_types: {choice: 8}` 后，`plan_distribution` 才有判据
+      （响应里必须正好 8 道 choice）。真库这一组正好 8 道 ⇒ 可上门槛。
+      这条同时验证"配比段真的进了 system prompt 并被遵守"这条链路的**下游一半**。
+      `quiz_plan_vs_actual` 与之成对但**测的是另一件事**：前者看"提示词守不守配比"，
+      后者看"生产记账有没有把差额交代清楚"（B2 的配额 + shortfall 账本）。
+
+  - id: quiz-v1-battery-mixed-plan-advisory
+    baseline_version: "1"
+    scene: question_session
+    title: 【只报】出题·声明混合配比（choice 4 / fill_blank 2 / short_answer 2）
+    inputs:
+      cards: battery-ch1
+      version: "1"
+      question_types: {choice: 4, fill_blank: 2, short_answer: 2}
+    must:
+      json_parsable: true
+      required_fields: [card_index, question_type, difficulty, question, answer, options]
+      enum:
+        question_type: [choice, fill_blank, short_answer]
+      card_index_range: true
+      non_empty: true
+    must_not: [根据我的知识]
+    advisory:
+      plan_distribution: true
+      # 这里只报：基线是 v1 的真产出（6 道全 choice），差额此时**不可能**带 shortfall
+      # （那是 B2 的账本才有的东西）⇒ 一旦上门槛就会常红。
+      quiz_plan_vs_actual: true
+      min_chars: {question: 15}
+    why: >-
+      **预期只报红**：基线是 v1 的真产出（6 道全 choice、0 道 fill_blank/short_answer），
+      而请求的是 4/2/2 —— 报告里的 `plan_distribution` 会打印"声明 2 实际 0"。
+      这就是 P0-2「出题 100% 四选一」的可复算证据；`advisory` 让它不阻断 CI，
+      但任何人改完 v2/v3 的接线后重录基线，这条会立刻变成可上门槛的判据。

@@ -1268,62 +1268,13 @@ test.describe('可访问性审计（axe-core，真 Chromium）', () => {
   // 这些场景不是"再扫一遍已知页面"，而是**让之前没有信号的东西出现**：
   //   - `converting` / `cleaning` 两个状态用的 `--color-warning`（#c4860a）
   //     在默认桩里一次都不会被渲染（§8.3 第 2 条）；
-  //   - `DailyMaterials` / `TodayLearn` / `Upload` 上有与 F-09/F-17 逐字相同的
+  //   - `TodayLearn` / `Upload` 上有与 F-09/F-17 逐字相同的
   //     `role="button"` 容器写法，但三页都不在审计范围里（§5 第 2 条 / §8.3 第 4 条）；
   //   - `Review` 有一次人工探针发现"整页没有 h1"（§8.3 第 1 条），但那是探针结论、
   //     不是门禁。
   // 上一条与下面每一条的 `minNodes` 都取自**实测值**（留 ~30% 余量），
   // 实测数字写在同行的注释里。
   // ────────────────────────────────────────────────────────────────────────
-
-  /**
-   * 今日资料（`DailyMaterials`）：文件夹列表 + **展开后**的资料列表。
-   *
-   * 为什么必须点开文件夹：这一页的笔记行、上传按钮、状态筛选标签全部在
-   * `expandedFolderId === folder.id` 分支里 —— 只扫折叠态等于只扫了文件夹头。
-   */
-  test('今日资料：文件夹列表与展开后的资料', async ({ page }) => {
-    const log = await installA11yStubs(page);
-    await auditScene(page, log, {
-      scene: 'daily-materials',
-      ready: async () => {
-        await loginAs(page, '/daily');
-        await expect(page.getByRole('heading', { name: '今日资料' })).toBeVisible();
-        // 文件夹头是 `div[role="button"]`（它里面还有真按钮 —— 见登记表）
-        await page.getByRole('button', { name: /2026-01-05 学习资料/ }).click();
-        // 展开后才会请求 /api/folders/folder-1：这三个标记都来自那一份数据
-        await expect(page.getByText('浮充与均充的讲义.pdf')).toBeVisible();
-        await expect(page.getByText('待转换：蓄电池巡检记录.docx')).toBeVisible();
-        await expect(page.getByRole('button', { name: '上传文件' })).toBeVisible();
-      },
-      // 实测 157
-      minNodes: 110,
-    });
-
-    // ── 键盘走查（F-37 的第二半）──
-    // 资料行原来是 `div.card[role="button"][tabIndex=0]` + 只认 `Enter` 的
-    // `onKeyDown` —— axe **报不出来**（里面没有可聚焦后代），但 Tab 会停在一个
-    // "不是按钮的按钮"上，Space 也不生效。现在它是真 `<Link>`（在 `<h3>` 里）。
-    await expectReachableByTab(
-      page,
-      page.getByRole('link', { name: '浮充与均充的讲义.pdf' }),
-      '今日资料：展开后的资料行',
-    );
-    // 文件夹头（F-30 那一次修的）也一起守着 —— 它是这一页的第一个真控件
-    await expectReachableByTab(
-      page,
-      page.getByRole('button', { name: /2026-01-05 学习资料/ }),
-      '今日资料：文件夹头（折叠/展开）',
-    );
-
-    // ── 「改级别不改外观」：文件夹名由 h3 提升为 h2（F-31）──
-    // 字号同样显式钉成 `1.17em`；文件夹里的资料名由 h4 提升为 h3（0.9rem 本来就显式写着）
-    await expectFontSizeUnchanged(
-      page.getByRole('heading', { name: '2026-01-05 学习资料' }),
-      '今日资料「文件夹名」',
-      'h3',
-    );
-  });
 
   /**
    * 今日学习（`TodayLearn`）入口页。

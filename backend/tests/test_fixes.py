@@ -448,6 +448,10 @@ def test_understand_document_no_result_override():
         fake_note = MagicMock()
         fake_note.status = None
         fake_note.error_message = None
+        # 2026-11 审计 01-B2：任务入口判据改看 trashed_at —— MagicMock 会把
+        # 未声明的属性自动生成为 truthy MagicMock，必须显式置 None 模拟
+        # "未进回收站的笔记"，否则入口判据会把这行假数据当成回收站笔记短路。
+        fake_note.trashed_at = None
         # 第二处 execute 查询 Note：clean_md_path/original_md_path/user_id
         fake_execute = MagicMock()
         fake_scalars = MagicMock()

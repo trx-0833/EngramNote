@@ -1,0 +1,17 @@
+{
+  "case_id": "und-dcsys-fault-first4",
+  "content": "{\n  \"chapters\": [\n    {\n      \"chapter_title\": \"8 故障及事故处理\",\n      \"summary\": \"\",\n      \"points\": [\n        {\n          \"card_type\": \"concept\",\n          \"title\": \"直流母线电压异常现象\",\n          \"content\": \"监控报“直流系统故障”信号，直流母线电压升高或下降至过压或欠压整定值，充电屏监控装置上有“母线电压异常”故障信号。\",\n          \"source_text\": \"a) 监控报“直流系统故障”信号。b) 直流母线电压升高或下降至过压或欠压整定值。c) 充电屏监控装置上有“母线电压异常”故障信号。\"\n        },\n        {\n          \"card_type\": \"concept\",\n          \"title\": \"防止第二点直流接地\",\n          \"content\": \"在查找接地点过程中应防止发生第二点直流接地。\",\n          \"source_text\": \"e) 在查找接地点过程中防止发生第二点直流接地。\"\n        },\n        {\n          \"card_type\": \"concept\",\n          \"title\": \"根据绝缘监测信息判明接地性质\",\n          \"content\": \"根据绝缘监测装置显示的接地极性及电压下降情况判明接地性质，并检查接地告警所在支路负荷运行情况。\",\n          \"source_text\": \"b) 根据绝缘监测装置显示的接地极性及电压下降情况判明接地性质。c) 根据绝缘监测装置上的接地告警信息，检查接地告警所在支路负荷运行情况。\"\n        },\n        {\n          \"card_type\": \"concept\",\n          \"title\": \"逐支路拉合查找直流接地点\",\n          \"content\": \"拉开报警支路检查直流母线电压是否恢复；恢复则确认该支路接地并通知维护人员；未恢复则合上该负荷开关，继续依次拉合其他支路直到查明接地点。\",\n          \"source_text\": \"d) 拉开报警支路，检查直流母线电压是否恢复正常，若母线电压恢复正常，则确认该支路发生接地，通知维护人员检查处理。若直流母线电压仍不正常，则合上该负荷开关，继续依次拉合其他支路，直到查明接地点。\"\n        }\n      ]\n    }\n  ]\n}",
+  "extra": {
+    "note": "从真库 knowledge_cards 行还原（行本身由 v1 提示词的真实调用产出）",
+    "point_count": 4
+  },
+  "finish_reason": "",
+  "latency_ms": null,
+  "messages_digest": "",
+  "model": "(见 llm_calls；卡片行本身就是真模型产物)",
+  "provenance": "db:knowledge_cards",
+  "provider": "deepseek",
+  "recorded_at": "2026-10-19 14:35:55",
+  "scene": "understanding_session",
+  "usage": {}
+}

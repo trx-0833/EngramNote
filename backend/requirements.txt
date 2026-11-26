@@ -79,7 +79,7 @@ sentence-transformers~=3.0.1
 #    本项目的代码对 5.10~5.15 的 API 无差异用法（只用到 `PdfDocument`/`render`），
 #    所以放宽是安全的；`<6` 保留主版本保护。
 pypdfium2>=5.13,<6
-Pillow~=12.3.0
+Pillow~=13.0.0
 # ⚠️ 2026-10-21 修正分类：`pyyaml` 此前被归为"仅 MinerU 本地解析模式需要"，
 #    实际 `app/services/mineru/config_loader.py:14` 是**模块顶层无条件 import yaml**，
 #    而该模块被 converter.py 导入、converter.py 又被 Celery 转换任务导入 ——

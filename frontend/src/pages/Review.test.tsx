@@ -12,9 +12,8 @@
  * 本文件把答题这一侧钉住，与 `CardReview.test.tsx` 一起构成"两条流程
  * 行为一致"的证据。
  */
-import { render, screen } from '@testing-library/react';
+import { screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   getDueQuizzes,
@@ -26,6 +25,9 @@ import {
 } from '../api/client';
 import { getKnowledgeCard } from '../api/qa';
 import Review from './Review';
+// 迁移 5.2 / C7：页面现在用 useQuery，渲染必须带取数层
+// （Provider + MemoryRouter 一次给齐，见 src/test/render.tsx 的说明）
+import { renderWithProviders } from '../test/render';
 
 vi.mock('../api/client', () => ({
   getDueQuizzes: vi.fn(),
@@ -121,11 +123,7 @@ function makePending(over: Partial<SubmitAnswerResponse> = {}): SubmitAnswerResp
 }
 
 function renderPage() {
-  return render(
-    <MemoryRouter>
-      <Review />
-    </MemoryRouter>,
-  );
+  return renderWithProviders(<Review />, { route: '/review' });
 }
 
 /** 等第一题挂出来 */

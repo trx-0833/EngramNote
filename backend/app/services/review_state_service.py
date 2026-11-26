@@ -28,9 +28,9 @@
 
 import logging
 from datetime import datetime, timezone
-from typing import Optional
+from typing import Iterable, Optional
 
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..models.knowledge_card import KnowledgeCard
@@ -98,13 +98,19 @@ async def get_state(
     Returns:
         ReviewState 或 None（题目不存在/不属于该用户时为 None）
     """
-    state = (await db.execute(
-        select(ReviewState).where(
-            ReviewState.user_id == user_id,
-            ReviewState.item_type == item_type,
-            ReviewState.item_id == item_id,
+    state = (
+        (
+            await db.execute(
+                select(ReviewState).where(
+                    ReviewState.user_id == user_id,
+                    ReviewState.item_type == item_type,
+                    ReviewState.item_id == item_id,
+                )
+            )
         )
-    )).scalars().first()
+        .scalars()
+        .first()
+    )
     if state is not None:
         return state
     if not create_from_legacy:
@@ -114,7 +120,10 @@ async def get_state(
 
 
 async def _bootstrap_state(
-    db: AsyncSession, user_id: str, item_type: str, item_id: str,
+    db: AsyncSession,
+    user_id: str,
+    item_type: str,
+    item_id: str,
 ) -> Optional[ReviewState]:
     """从旧字段补建一条 ReviewState
 
@@ -124,11 +133,18 @@ async def _bootstrap_state(
       （interval=1, repetition=0, EF=2.5, next_review_at=None 表示立即可复习）
     """
     if item_type == ITEM_TYPE_QUIZ:
-        quiz = (await db.execute(
-            select(QuizItem).where(
-                QuizItem.id == item_id, QuizItem.user_id == user_id,
+        quiz = (
+            (
+                await db.execute(
+                    select(QuizItem).where(
+                        QuizItem.id == item_id,
+                        QuizItem.user_id == user_id,
+                    )
+                )
             )
-        )).scalars().first()
+            .scalars()
+            .first()
+        )
         if quiz is None:
             return None
         state = ReviewState(
@@ -145,11 +161,14 @@ async def _bootstrap_state(
             state=_derive_kind(int(quiz.repetition or 0), None),
         )
     elif item_type == ITEM_TYPE_CARD:
-        card = (await db.execute(
-            select(KnowledgeCard.id).where(
-                KnowledgeCard.id == item_id, KnowledgeCard.user_id == user_id,
+        card = (
+            await db.execute(
+                select(KnowledgeCard.id).where(
+                    KnowledgeCard.id == item_id,
+                    KnowledgeCard.user_id == user_id,
+                )
             )
-        )).scalar()
+        ).scalar()
         if card is None:
             return None
         state = ReviewState(
@@ -176,8 +195,111 @@ async def _bootstrap_state(
     return state
 
 
+async def ensure_quiz_states(
+    db: AsyncSession,
+    quizzes: Iterable[QuizItem],
+    *,
+    now: Optional[datetime] = None,
+) -> list[str]:
+    """给**缺状态**的题补建 `ReviewState`（幂等、**不提交**、不覆盖已有行）
+
+    ## 为什么必须有这个入口（2026-11-23 M3 单篇真跑实测）
+
+    重跑出题（`promote_shadow_quizzes`）会把"内容变了"的旧题连同它的
+    `ReviewState(item_type='quiz')` 一起删掉（B1 设计，正确），然后把新题转正。
+    真跑实测（`9948c4e1`，45 卡 → 45 题）留下的形态是：
+
+        quiz_items(正式题) 45 道、next_review_at 全为 NULL
+        review_states(quiz)  0 行
+
+    **惰性补建兜不住它**：`get_state(create_from_legacy=True)` 只在
+    **答题提交**（`review_service.submit_answer`）与**卡片自评**
+    （`api/review.py` 的 `submit_card_review`）里被调用；`/api/review/due`
+    根本不读 `review_states`（它查 `quiz_items.next_review_at`，
+    `NULL` = 立即可复习，见 `review_service._query_due_quizzes`）。
+    所以"用户看不到这 45 道题"这个说法对**答题队列**不成立，但对
+    `list_due_states(item_type='quiz')` 成立 —— 而它是"按状态表取到期项"的通用
+    读口（`/review/cards/due` 用的就是它；报表/统计/未来的题级队列也会走同一张表）。
+    转正后留下 0 行状态，等于让"调度进度的权威表"与"题库"脱钩，直到用户碰巧答了
+    一道题才被补建。
+
+    结论：**转正时就把状态建出来**，不要指望读路径补。
+
+    ## 口径（与 `_bootstrap_state` 的题库分支一致，只有下一处不同）
+
+    - `interval_days` / `repetition` / `easiness_factor` / `last_reviewed_at` /
+      `review_count` 一律**从题的旧字段复制**：这是渐进迁移期的双写约定，
+      补建不许凭空造进度（复用的旧题若已有进度，凭这条原样带过来）；
+    - `next_review_at` 照抄题上的值；**题上没有（新转正的题必然如此）就写
+      `now`** —— 语义与 `NULL` 相同（"立即可复习"，见 `models/review_state.py`
+      的列说明），但**有值**的行才能被"`next_review_at IS NOT NULL`"这类
+      既有查询看见（例如 `scripts/rerun_quiz_questions.snapshot_note`）。
+      这是本函数与 `_bootstrap_state` 唯一的不同：那边保持 `None`（老数据，
+      不替它决定排期），这边是"刚刚转正"这个**有明确时刻**的事件。
+
+    ## 事务边界
+
+    **不提交**：唯一调用方是 `shadow_promotion.promote_shadow_quizzes`，
+    转正/复用/删除/建状态必须是**同一个事务**（否则"题转正了状态没建"
+    会变成新的中间态）。调用方负责 `commit`。
+
+    Args:
+        db: 数据库会话
+        quizzes: 候选题目（可以是重复的；已存在状态的会被跳过）
+        now: "转正时刻"（默认当前 UTC）
+
+    Returns:
+        本次**新建**的题目 id 列表（已存在的行不在其中）
+    """
+    candidates: dict[str, QuizItem] = {}
+    for quiz in quizzes:
+        if quiz is not None and quiz.id:
+            candidates.setdefault(quiz.id, quiz)
+    if not candidates:
+        return []
+
+    existing = set(
+        (
+            await db.execute(
+                select(ReviewState.item_id).where(
+                    ReviewState.item_type == ITEM_TYPE_QUIZ,
+                    ReviewState.item_id.in_(list(candidates)),
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    moment = _as_aware(now) or _now()
+    created: list[str] = []
+    for quiz_id, quiz in candidates.items():
+        if quiz_id in existing:
+            continue
+        state = ReviewState(
+            user_id=quiz.user_id,
+            item_type=ITEM_TYPE_QUIZ,
+            item_id=quiz_id,
+            interval_days=int(quiz.interval or 1),
+            repetition=int(quiz.repetition or 0),
+            easiness_factor=float(quiz.easiness_factor or 2.5),
+            next_review_at=_as_aware(quiz.next_review_at) or moment,
+            last_reviewed_at=_as_aware(quiz.last_reviewed_at),
+            review_count=int(quiz.review_count or 0),
+            lapses=0,
+            state=_derive_kind(int(quiz.repetition or 0), None),
+        )
+        db.add(state)
+        created.append(quiz_id)
+    if created:
+        logger.info("补建题目复习状态 %d 条（缺状态 ⇒ 到期队列/统计读不到）", len(created))
+    return created
+
+
 def _apply_result_to_state(
-    state: ReviewState, quality: int, next_review_at: datetime, now: datetime,
+    state: ReviewState,
+    quality: int,
+    next_review_at: datetime,
+    now: datetime,
 ) -> None:
     """把调度结果里"与算法无关"的部分写进 ReviewState
 
@@ -260,11 +382,18 @@ async def apply_schedule_result(
     # 本函数的职责是把"已经算好的结果"同步过来，不是重新计算；
     # 两边各加一次会让一次作答计成两次（本轮实测：review_count 变成 2）。
     if item_type == ITEM_TYPE_QUIZ:
-        quiz = (await db.execute(
-            select(QuizItem).where(
-                QuizItem.id == item_id, QuizItem.user_id == user_id,
+        quiz = (
+            (
+                await db.execute(
+                    select(QuizItem).where(
+                        QuizItem.id == item_id,
+                        QuizItem.user_id == user_id,
+                    )
+                )
             )
-        )).scalars().first()
+            .scalars()
+            .first()
+        )
         if quiz is not None:
             quiz.interval = int(outcome.interval_days)
             quiz.repetition = int(outcome.repetition)
@@ -311,8 +440,13 @@ async def apply_sm2_result(
         algorithm=ALGORITHM_SM2,
     )
     return await apply_schedule_result(
-        db, user_id, item_type, item_id,
-        outcome=outcome, quality=quality, now=now,
+        db,
+        user_id,
+        item_type,
+        item_id,
+        outcome=outcome,
+        quality=quality,
+        now=now,
     )
 
 
@@ -329,6 +463,14 @@ async def list_due_states(
     注意：只返回**已存在于 review_states 的行**。尚未惰性补建的老数据
     不在其中 —— 调用方若要覆盖老数据，应先跑
     `scripts/migrate_review_states.py`。
+
+    ## 影子题（B1）
+
+    影子题（`quiz_items.is_shadow=True`，重跑出题中未转正的产物）在这张表里
+    **本不该有余量**：影子题不进复习队列。但 `get_state(create_from_legacy=True)`
+    会从 `quiz_items` 直接补建状态，所以"有"是可能的（防御性检查，不是臆测）。
+    一旦计入，就会出现"队列里没有这道题、计数里有"的分叉 —— 与
+    `count_due_cards` 当年不 join 的病因同源，故在读路径上直接排除。
     """
     now = now or _now()
     query = (
@@ -342,6 +484,27 @@ async def list_due_states(
     )
     if item_type:
         query = query.where(ReviewState.item_type == item_type)
+
+    # 只在"可能返回 quiz 行"时才加这条子查询：`item_type='card'` 的调用方
+    # （`api/review.py` 的卡片到期列表）口径与代价都保持不变。
+    if item_type == ITEM_TYPE_QUIZ or item_type is None:
+        shadow_quiz_exists = (
+            select(QuizItem.id)
+            .where(
+                QuizItem.id == ReviewState.item_id,
+                QuizItem.is_shadow.is_(True),
+            )
+            .exists()
+        )
+        if item_type == ITEM_TYPE_QUIZ:
+            query = query.where(~shadow_quiz_exists)
+        else:
+            query = query.where(
+                or_(
+                    ReviewState.item_type != ITEM_TYPE_QUIZ,
+                    ~shadow_quiz_exists,
+                )
+            )
     return list((await db.execute(query)).scalars().all())
 
 
@@ -354,25 +517,104 @@ async def count_states(db: AsyncSession, user_id: Optional[str] = None) -> dict[
     return {item_type: count for item_type, count in rows}
 
 
-async def count_due_cards(db: AsyncSession, user_id: str) -> int:
-    """统计当前到期可复习的**卡片**数（阶段 3.12 的入口指标）"""
-    now = _now()
-    return (await db.execute(
-        select(func.count()).select_from(ReviewState).where(
-            ReviewState.user_id == user_id,
-            ReviewState.item_type == ITEM_TYPE_CARD,
-            (ReviewState.next_review_at.is_(None)) | (ReviewState.next_review_at <= now),
+async def count_orphan_states(db: AsyncSession, item_type: str) -> int:
+    """孤儿复习状态数：`item_type` 指向的学习项**已经不存在**的行
+
+    ## 为什么这是门禁而不是报表
+
+    `review_states` 没有外键（设计如此：卡片/题目会被重建，状态要能跨重建
+    保留，见模块说明）。代价是删除学习项时**必须手工同步删状态** ——
+    漏一次的后果不是"多一行垃圾"，而是那行**永久计入 due 计数**
+    （`note_service.py:657-659` 记的正是这个病），用户看到的到期总数只增不减。
+
+    `note_service.purge_note:662-670` 早就按这条口径清理；"重跑出题/重跑理解"
+    这条路一直漏着。B1（`docs/ai-audit-2026-11.md` §6.3）把它补上之后，
+    本函数是**回归判据**：重跑导致这个数上升 ⇒ 有删除路径又漏了状态。
+
+    真库基线（2026-11-22 实测，`mode=ro`）：quiz **1** 行 / card **1** 行。
+    它是历史遗留（`--max-orphans` 见 `scripts/audit_quiz_orphans.py`），
+    不是"当前代码又漏了"。
+
+    Args:
+        db: 数据库会话（只读查询）
+        item_type: `'quiz'` | `'card'`
+
+    Returns:
+        孤儿状态行数
+
+    Raises:
+        ValueError: 未知的 item_type（宁可报错，也不要静默返回 0 ——
+            静默 0 会让"查错了表"看起来像"没有孤儿"）
+    """
+    if item_type == ITEM_TYPE_QUIZ:
+        exists = select(QuizItem.id).where(QuizItem.id == ReviewState.item_id).exists()
+    elif item_type == ITEM_TYPE_CARD:
+        exists = select(KnowledgeCard.id).where(KnowledgeCard.id == ReviewState.item_id).exists()
+    else:
+        raise ValueError(f"未知的 item_type: {item_type!r}（只支持 quiz/card）")
+
+    return (
+        await db.execute(
+            select(func.count())
+            .select_from(ReviewState)
+            .where(
+                ReviewState.item_type == item_type,
+                ~exists,
+            )
         )
-    )).scalar() or 0
+    ).scalar() or 0
+
+
+async def count_orphan_quiz_states(db: AsyncSession) -> int:
+    """孤儿**题目**状态数（`count_orphan_states` 的题目侧便捷入口）
+
+    B1 的门禁指标，基线见 `count_orphan_states` 的说明。
+    """
+    return await count_orphan_states(db, ITEM_TYPE_QUIZ)
+
+
+async def count_due_cards(db: AsyncSession, user_id: str) -> int:
+    """统计当前到期可复习的**卡片**数（阶段 3.12 的入口指标）
+
+    2026-11 审计 01-M2：与 `api/review.py` 卡片到期列表同口径 —— join
+    knowledge_cards 并要求所属笔记未进回收站，孤儿状态（卡片已删/笔记已
+    purge 的历史行）不再永久计入。此前 due 总数只增不减、复习队列永远
+    "清不完"的直接病根就是这里不 join。
+    """
+    from ..models.knowledge_card import KnowledgeCard
+    from ..models.note import Note
+
+    now = _now()
+    return (
+        await db.execute(
+            select(func.count())
+            .select_from(ReviewState)
+            .join(KnowledgeCard, KnowledgeCard.id == ReviewState.item_id)
+            .where(
+                ReviewState.user_id == user_id,
+                ReviewState.item_type == ITEM_TYPE_CARD,
+                (ReviewState.next_review_at.is_(None)) | (ReviewState.next_review_at <= now),
+                select(Note.id)
+                .where(
+                    Note.id == KnowledgeCard.note_id,
+                    Note.trashed_at.is_(None),
+                )
+                .exists(),
+            )
+        )
+    ).scalar() or 0
 
 
 __all__ = [
     "get_state",
+    "ensure_quiz_states",
     "apply_schedule_result",
     "apply_sm2_result",
     "list_due_states",
     "count_states",
     "count_due_cards",
+    "count_orphan_states",
+    "count_orphan_quiz_states",
     "PASS_QUALITY",
     "ITEM_TYPE_CARD",
     "ITEM_TYPE_QUIZ",

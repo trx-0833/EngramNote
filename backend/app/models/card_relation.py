@@ -33,6 +33,7 @@ class RelationType(str, enum.Enum):
     - subsequent: 后续关系，card_id_1 是 card_id_2 的后续知识
     - contrast: 对比关系，两张卡片内容形成对比
     """
+
     related = "related"
     prerequisite = "prerequisite"
     subsequent = "subsequent"
@@ -48,6 +49,7 @@ class RelationStatus(str, enum.Enum):
     - confirmed: 用户已确认
     - rejected: 用户已拒绝
     """
+
     suggested = "suggested"
     confirmed = "confirmed"
     rejected = "rejected"
@@ -71,12 +73,11 @@ class CardRelation(BaseModel):
         created_at: 创建时间（继承自 BaseModel）
         updated_at: 更新时间（继承自 BaseModel）
     """
-    __tablename__ = "card_relations"
-    __table_args__ = (
-        CheckConstraint("card_id_1 != card_id_2", name="ck_card_relation_no_self_ref"),
-    )
 
-    user_id: Mapped[str] = mapped_column(String, ForeignKey("users.id"), index=True, nullable=False)
+    __tablename__ = "card_relations"
+    __table_args__ = (CheckConstraint("card_id_1 != card_id_2", name="ck_card_relation_no_self_ref"),)
+
+    user_id: Mapped[str] = mapped_column(String, ForeignKey("users.id", ondelete="CASCADE"), index=True, nullable=False)
     # 卡片端可空（悬挂引用策略）：物理删除卡片时数据库自动置 NULL，关系记录永不级联删除，
     # 前端以"[已删除的笔记]"灰色占位呈现
     card_id_1: Mapped[Optional[str]] = mapped_column(

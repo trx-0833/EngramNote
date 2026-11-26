@@ -57,6 +57,21 @@ _GENERAL_PREFIX = GENERAL_BANNER
 settings = get_settings()
 
 
+#: 上下文里"每段首行的性质"声明。**必须写进上下文本身**，不能只写在提示词里。
+#:
+#: 模型手上只有这段文本，而首行 `来源：<标题>（章节：…）` 在它眼里与正文同质。
+#: 后果很具体（2026-11 审计 P0-4 / §6.2 A3）：问答引用契约要求"逐字引文 ⊆ 来源正文"
+#: （`sources[i].relevant_text` = 正文前 200 字），若模型把首行当正文引出来，
+#: `quote ⊆ relevant_text` 校验必然失败 —— 而现象看起来像"模型在编造"。
+#: 因此首行既要出现在每段之前（给模型归属感），又必须在开头被显式声明为元数据。
+SOURCE_LINE_LEGEND = (
+    "（格式说明：每个 [N] 后面紧跟的一行「来源：…（章节：…）」是**元数据**，"
+    "只标识这段正文出自哪篇笔记的哪一节，**不是正文**。"
+    "逐字引文只能从紧随其后的正文里取，不得引用这一行；"
+    "没有「章节：」字样的段落，说明该段在原笔记里不属于任何章节。）"
+)
+
+
 class BM25Index:
     """可复用的 BM25 索引（分词与 df/IDF 只算一次，然后支持多次查询）
 
@@ -237,6 +252,18 @@ def build_context_and_sources(
        按 note_id 去重会让同一篇笔记只保留第一个 chunk，
        而用户看到的可能是该笔记的第 3 段 —— 点过去跳到另一段。
 
+    ## 每段首行的格式（2026-11 A3）
+
+        来源：<笔记标题>（章节：<章节路径>）      ← 前面带 `[N] ` 前缀
+        <正文>
+
+    首行是**元数据**，不是正文。上下文开头会拼一句 `SOURCE_LINE_LEGEND` 显式声明
+    这一点（为什么必须写进上下文、而不是只写进提示词，见该常量的注释）。
+
+    章节名取 `chapter_title or heading_path` —— 顺序不能反，也不要读成"兜底"：
+    见 `chapter_name` 处那段注释，**生产路径上 `chapter_title` 恒为 None**，
+    真正取到值的是 `heading_path`。
+
     Args:
         ordered_items: 已按 `(note_id, char_start)` 排好序的检索结果
         note_titles: `note_id -> 标题`（补 BM25 结果缺失的标题）
@@ -251,6 +278,9 @@ def build_context_and_sources(
 
     if ordered_items:
         parts.append("=== 相关文档片段 ===")
+        # 首行是元数据这件事**写在上下文里**：模型只读这段文本，
+        # 而它同时也是 w1-qa 的「逐字引文 ⊆ relevant_text」校验的前提。
+        parts.append(SOURCE_LINE_LEGEND)
 
     for item in ordered_items:
         # 没有 note_id 的结果无法定位到任何笔记，不能进 sources
@@ -267,12 +297,25 @@ def build_context_and_sources(
         seen.add(dedupe_key)
 
         note_title = item.get("note_title") or item.get("title") or titles.get(item.get("note_id")) or "未知笔记"
+
+        # 章节名口径：`chapter_title or heading_path`。
+        #
+        # ⚠️ 这里的 `or` **不是兜底，是主路径**（2026-11 审计 P0-4 / §6.2 A3）：
+        # 三条检索路返回的字段并不相同 ——
+        #   - 向量路（`chunk_search_service.search_chunks`）只给 `heading_path`
+        #   - FTS5 路（`fts_search_service.search_chunks_fts`）只给 `heading_path`
+        #   - Python-BM25 兜底路（`chunk_service.get_user_chunks`）两者都给
+        # 而 `chapter_title` 是**卡片**语料时代的字段（阶段 2.3 起两路都跑 chunk 语料），
+        # 因此生产路径上它恒为 None：只读它等于把库里 864/897 非空的 `heading_path`
+        # 白白丢掉，模型拿到的就是"以连词开头的半截段落"
+        # （实测样例：`但是，从1882年7月…`），判断不了这段属于哪一节。
         chapter_title = item.get("chapter_title")
-        chapter_info = f" (章节: {chapter_title})" if chapter_title else ""
+        chapter_name = chapter_title or item.get("heading_path")
+        chapter_info = f"（章节：{chapter_name}）" if chapter_name else ""
 
         # 编号与 sources 下标严格一致（约束 1）
         index = len(sources) + 1
-        parts.append(f"[{index}] 来源: {note_title}{chapter_info}\n{content}")
+        parts.append(f"[{index}] 来源：{note_title}{chapter_info}\n{content}")
 
         sources.append(
             {
@@ -726,7 +769,7 @@ class RAGService:
         ## 为什么需要这一层（2026-11-15 实测）
 
         用户问「水导轴承有几块」，向量通道把该笔记的「1 范围」开头块排在第一
-        （它和问题共享"拉哇水电站"这类高频词），而真正写着"几块瓦"的段落
+        （它和问题共享"示例水电站"这类高频词），而真正写着"几块瓦"的段落
         在 RRF 里被挤到 5 名之后 —— 于是模型手里只有开头块，只能答"没找到"。
 
         词法通道（FTS5/BM25）对**罕见专名**更敏感，它排在前面的结果恰恰是
@@ -892,7 +935,7 @@ class RAGService:
         top_k = int(getattr(settings, "rag_context_top_k", 8) or 8)
         fused_results = self._rrf_fusion(vector_results, bm25_results, top_k=top_k)
         # 文档头降权（2026-11-15）：`# 标题` / `## 1 范围` 这类块与问题共享
-        # "拉哇水电站"等高频道词，几乎总能排在前面，但对"有几块瓦"这种具体问题
+        # "示例水电站"等高频道词，几乎总能排在前面，但对"有几块瓦"这种具体问题
         # 信息量最低 —— 实测 top-8 里 5 条是各篇笔记的"1 范围"。给它们打折，
         # 让写着具体参数的段落上位。
         penalized = 0

@@ -86,6 +86,7 @@ def _mock_llm(responses):
     llm.chat_detailed.call_args_list = llm.chat.call_args_list
     return llm
 
+
 # ---- ConversationSession 测试 ----
 
 
@@ -155,9 +156,7 @@ async def test_conversation_session_trim():
 
     mock_llm = _mock_llm("回复")
 
-    session = ConversationSession(
-        mock_llm, system_prompt="你是助手", max_context_pairs=3
-    )
+    session = ConversationSession(mock_llm, system_prompt="你是助手", max_context_pairs=3)
 
     # 进行4轮对话（超过 max_context_pairs=3）
     for i in range(4):
@@ -171,9 +170,7 @@ async def test_conversation_session_trim():
     assert session._messages[0]["role"] == "system"
 
     # 验证最近3轮对话保留
-    recent_user_contents = [
-        m["content"] for m in session._messages if m["role"] == "user"
-    ]
+    recent_user_contents = [m["content"] for m in session._messages if m["role"] == "user"]
     assert "问题1" in recent_user_contents
     assert "问题2" in recent_user_contents
     assert "问题3" in recent_user_contents
@@ -188,9 +185,7 @@ async def test_conversation_session_no_trim_when_under_limit():
 
     mock_llm = _mock_llm("回复")
 
-    session = ConversationSession(
-        mock_llm, system_prompt="你是助手", max_context_pairs=10
-    )
+    session = ConversationSession(mock_llm, system_prompt="你是助手", max_context_pairs=10)
 
     # 进行3轮对话（未超过 max_context_pairs=10）
     for i in range(3):
@@ -226,13 +221,15 @@ def test_parse_understanding_response_normal():
     """测试正常 JSON 解析"""
     from app.services.understanding_service import _parse_understanding_response
 
-    response = json.dumps({
-        "summary": "这是摘要",
-        "points": [
-            {"card_type": "concept", "title": "概念1", "content": "内容1"},
-            {"card_type": "definition", "title": "定义1", "content": "内容2"},
-        ]
-    })
+    response = json.dumps(
+        {
+            "summary": "这是摘要",
+            "points": [
+                {"card_type": "concept", "title": "概念1", "content": "内容1"},
+                {"card_type": "definition", "title": "定义1", "content": "内容2"},
+            ],
+        }
+    )
     result = _parse_understanding_response(response)
     assert result["summary"] == "这是摘要"
     assert len(result["points"]) == 2
@@ -262,18 +259,14 @@ def test_parse_understanding_response_alternative_keys():
     from app.services.understanding_service import _parse_understanding_response
 
     # knowledge_points 键
-    response1 = json.dumps({
-        "summary": "摘要",
-        "knowledge_points": [{"card_type": "concept", "title": "t", "content": "c"}]
-    })
+    response1 = json.dumps(
+        {"summary": "摘要", "knowledge_points": [{"card_type": "concept", "title": "t", "content": "c"}]}
+    )
     result1 = _parse_understanding_response(response1)
     assert len(result1["points"]) == 1
 
     # items 键
-    response2 = json.dumps({
-        "summary": "摘要",
-        "items": [{"card_type": "concept", "title": "t", "content": "c"}]
-    })
+    response2 = json.dumps({"summary": "摘要", "items": [{"card_type": "concept", "title": "t", "content": "c"}]})
     result2 = _parse_understanding_response(response2)
     assert len(result2["points"]) == 1
 
@@ -282,9 +275,7 @@ def test_parse_understanding_response_no_summary():
     """测试缺少 summary 字段"""
     from app.services.understanding_service import _parse_understanding_response
 
-    response = json.dumps({
-        "points": [{"card_type": "concept", "title": "t", "content": "c"}]
-    })
+    response = json.dumps({"points": [{"card_type": "concept", "title": "t", "content": "c"}]})
     result = _parse_understanding_response(response)
     assert result["summary"] == ""
     assert len(result["points"]) == 1
@@ -297,12 +288,14 @@ def test_parse_questions_response_normal():
     """测试正常 JSON 解析"""
     from app.tasks.understand_tasks import _parse_questions_response
 
-    response = json.dumps({
-        "questions": [
-            {"card_index": 1, "question_type": "choice", "question": "题目1", "answer": "A"},
-            {"card_index": 2, "question_type": "choice", "question": "题目2", "answer": "B"},
-        ]
-    })
+    response = json.dumps(
+        {
+            "questions": [
+                {"card_index": 1, "question_type": "choice", "question": "题目1", "answer": "A"},
+                {"card_index": 2, "question_type": "choice", "question": "题目2", "answer": "B"},
+            ]
+        }
+    )
     result = _parse_questions_response(response)
     assert len(result) == 2
     assert result[0]["card_index"] == 1
@@ -330,9 +323,7 @@ def test_parse_questions_response_alternative_keys():
     from app.tasks.understand_tasks import _parse_questions_response
 
     # items 键
-    response = json.dumps({
-        "items": [{"card_index": 1, "question": "题目", "answer": "A"}]
-    })
+    response = json.dumps({"items": [{"card_index": 1, "question": "题目", "answer": "A"}]})
     result = _parse_questions_response(response)
     assert len(result) == 1
 
@@ -341,9 +332,7 @@ def test_parse_questions_response_list_response():
     """测试直接返回列表格式"""
     from app.tasks.understand_tasks import _parse_questions_response
 
-    response = json.dumps([
-        {"card_index": 1, "question": "题目", "answer": "A"}
-    ])
+    response = json.dumps([{"card_index": 1, "question": "题目", "answer": "A"}])
     result = _parse_questions_response(response)
     assert len(result) == 1
 
@@ -364,6 +353,7 @@ def test_create_understanding_session():
     # 上限取自 config.llm_json_max_tokens（可用环境变量调整），不硬编码数值 ——
     # 该值因 JSON 截断修复被调大过（4096 → 16384），硬编码会让配置演进变成"测试失败"。
     from app.config import get_settings as _get_settings
+
     assert session._max_tokens == _get_settings().llm_json_max_tokens
     assert session._response_format == {"type": "json_object"}
     assert session._max_context_pairs == 30
@@ -386,13 +376,20 @@ def test_create_question_session():
     assert session._temperature == 0.5
     # 同上：取自 config，不硬编码
     from app.config import get_settings as _get_settings
+
     assert session._max_tokens == _get_settings().llm_json_max_tokens
     assert session._response_format == {"type": "json_object"}
     assert session._max_context_pairs == 30
     # system prompt 包含关键指令
     system_content = session._messages[0]["content"]
     assert "出题助手" in system_content
-    assert "不要与之前已生成的题目重复或雷同" in system_content
+    # ⚠️ B3（2026-11-22）后默认版是 v4（"6"），v1 那句「不要与之前已生成的题目
+    # 重复或雷同」被 v4 的更强约束替代 —— 这里改钉 v4 的两个标志性要求，
+    # 而不是钉某一句具体措辞（措辞会随版本变，要求不该变）：
+    #   - `shortfall`：填不满时的唯一合法出口（v3 在 A3′ 失败的直接原因就是没有它）
+    #   - `tested_point`：让「同一知识点多题不得考同一个点」可执行
+    assert "shortfall" in system_content
+    assert "tested_point" in system_content
     assert "questions" in system_content
 
 
@@ -402,8 +399,12 @@ async def test_understanding_session_full_flow():
     from app.services.llm_service import ConversationSession
 
     responses = [
-        json.dumps({"summary": "章节1摘要", "points": [{"card_type": "concept", "title": "概念1", "content": "内容1"}]}),
-        json.dumps({"summary": "章节2摘要", "points": [{"card_type": "definition", "title": "定义1", "content": "内容2"}]}),
+        json.dumps(
+            {"summary": "章节1摘要", "points": [{"card_type": "concept", "title": "概念1", "content": "内容1"}]}
+        ),
+        json.dumps(
+            {"summary": "章节2摘要", "points": [{"card_type": "definition", "title": "定义1", "content": "内容2"}]}
+        ),
         json.dumps({"summary": "章节3摘要", "points": [{"card_type": "qa", "title": "问答1", "content": "内容3"}]}),
     ]
     mock_llm = _mock_llm(responses)
@@ -417,7 +418,7 @@ async def test_understanding_session_full_flow():
 
     # 模拟3个章节的处理
     for i in range(3):
-        result = await session.ask(f"章节{i+1}内容")
+        result = await session.ask(f"章节{i + 1}内容")
         parsed = json.loads(result)
         assert "summary" in parsed
         assert "points" in parsed
@@ -443,7 +444,9 @@ async def test_question_session_full_flow():
     responses = [
         json.dumps({"questions": [{"card_index": 1, "question": "题目1", "answer": "A", "options": ["A.1", "B.2"]}]}),
         json.dumps({"questions": [{"card_index": 1, "question": "题目2", "answer": "B", "options": ["A.1", "B.2"]}]}),
-        json.dumps({"questions": [{"card_index": 1, "question": "题目3", "answer": "C", "options": ["A.1", "B.2", "C.3"]}]}),
+        json.dumps(
+            {"questions": [{"card_index": 1, "question": "题目3", "answer": "C", "options": ["A.1", "B.2", "C.3"]}]}
+        ),
     ]
     mock_llm = _mock_llm(responses)
 
@@ -456,7 +459,7 @@ async def test_question_session_full_flow():
 
     # 模拟3个批次的处理
     for i in range(3):
-        result = await session.ask(f"批次{i+1}知识点")
+        result = await session.ask(f"批次{i + 1}知识点")
         parsed = json.loads(result)
         assert "questions" in parsed
 
@@ -480,9 +483,15 @@ async def test_understanding_session_no_history_accumulation():
 
     mock_llm = MagicMock()
     responses = [
-        json.dumps({"chapters": [{"chapter_title": "ch1", "summary": "s1", "points": [{"title": "概念1", "content": "c1"}]}]}),
-        json.dumps({"chapters": [{"chapter_title": "ch2", "summary": "s2", "points": [{"title": "定义1", "content": "c2"}]}]}),
-        json.dumps({"chapters": [{"chapter_title": "ch3", "summary": "s3", "points": [{"title": "问答1", "content": "c3"}]}]}),
+        json.dumps(
+            {"chapters": [{"chapter_title": "ch1", "summary": "s1", "points": [{"title": "概念1", "content": "c1"}]}]}
+        ),
+        json.dumps(
+            {"chapters": [{"chapter_title": "ch2", "summary": "s2", "points": [{"title": "定义1", "content": "c2"}]}]}
+        ),
+        json.dumps(
+            {"chapters": [{"chapter_title": "ch3", "summary": "s3", "points": [{"title": "问答1", "content": "c3"}]}]}
+        ),
     ]
     mock_llm.chat_detailed = AsyncMock(side_effect=[_detailed(r) for r in responses])
 
@@ -561,10 +570,7 @@ async def test_understanding_session_max_titles_limit():
 
     mock_llm = MagicMock()
     # 生成 251 个响应,每个含1个标题 "标题N"
-    responses = [
-        json.dumps({"points": [{"title": f"标题{i+1}", "content": "c"}]})
-        for i in range(251)
-    ]
+    responses = [json.dumps({"points": [{"title": f"标题{i + 1}", "content": "c"}]}) for i in range(251)]
     mock_llm.chat_detailed = AsyncMock(side_effect=[_detailed(r) for r in responses])
 
     session = UnderstandingSession(
@@ -575,7 +581,7 @@ async def test_understanding_session_max_titles_limit():
 
     # 执行 251 次 ask
     for i in range(251):
-        await session.ask(f"章节{i+1}内容")
+        await session.ask(f"章节{i + 1}内容")
 
     # 验证累计标题数 = 251(内部列表不裁剪)
     assert session.extracted_titles_count == 251
@@ -586,8 +592,8 @@ async def test_understanding_session_max_titles_limit():
     user_content = last_call_messages[1]["content"]
     # 改用按行精确匹配,避免 "标题1" 子串误匹配 "标题100"/"标题199" 等
     lines = user_content.split("\n")
-    assert "- 标题51" in lines    # 第200条倒数的开始
-    assert "- 标题250" in lines   # 最后已提取的标题
+    assert "- 标题51" in lines  # 第200条倒数的开始
+    assert "- 标题250" in lines  # 最后已提取的标题
     # 第50条及之前应被裁剪
     assert "- 标题50" not in lines
     assert "- 标题1" not in lines
@@ -610,14 +616,20 @@ async def test_understanding_session_turn_count_matches_ask_count():
 
     mock_llm = MagicMock()
     # 每次 ask 返回 5 个标题
-    multi_points_response = json.dumps({
-        "chapters": [{
-            "chapter_title": "ch",
-            "summary": "s",
-            "points": [{"title": f"标题{i}", "content": "c"} for i in range(5)],
-        }]
-    })
-    mock_llm.chat_detailed = AsyncMock(side_effect=[_detailed(r) for r in [multi_points_response, multi_points_response]])
+    multi_points_response = json.dumps(
+        {
+            "chapters": [
+                {
+                    "chapter_title": "ch",
+                    "summary": "s",
+                    "points": [{"title": f"标题{i}", "content": "c"} for i in range(5)],
+                }
+            ]
+        }
+    )
+    mock_llm.chat_detailed = AsyncMock(
+        side_effect=[_detailed(r) for r in [multi_points_response, multi_points_response]]
+    )
 
     session = UnderstandingSession(
         mock_llm,

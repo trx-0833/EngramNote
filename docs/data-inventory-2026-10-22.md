@@ -72,7 +72,7 @@
 
 ### 2.2 `mineru/` —— 2.0 GB 🟠 **当前不用，但切回本地解析就要它**
 
-**引用者**：`backend/.env:55` 的 `MINERU_HOME=D:\engramnote\backend\data\mineru`，
+**引用者**：`backend/.env:55` 的 `MINERU_HOME=<REPO>\backend\data\mineru`，
 配合 `MINERU_BACKEND=vlm-http-client`（`:52`）。
 
 **关键判据**：`vlm-http-client` = **走云端**，本地模型**不被加载**。

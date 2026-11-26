@@ -36,23 +36,35 @@ CONVERT_TASK = "app.tasks.convert_tasks.convert_document_task"
 async def _make_user(session_factory, email: str = "task@example.com") -> str:
     uid = str(uuid.uuid4())
     async with session_factory() as db:
-        db.add(User(
-            id=uid, email=email, username=f"u{uid[:8]}",
-            hashed_password="x", is_active=True,
-        ))
+        db.add(
+            User(
+                id=uid,
+                email=email,
+                username=f"u{uid[:8]}",
+                hashed_password="x",
+                is_active=True,
+            )
+        )
         await db.commit()
     return uid
 
 
 async def _make_note(
-    session_factory, user_id: str, status: NoteStatus = NoteStatus.converting,
+    session_factory,
+    user_id: str,
+    status: NoteStatus = NoteStatus.converting,
 ) -> str:
     nid = str(uuid.uuid4())
     async with session_factory() as db:
-        db.add(Note(
-            id=nid, user_id=user_id, title="t",
-            source_type=SourceType.pdf, status=status,
-        ))
+        db.add(
+            Note(
+                id=nid,
+                user_id=user_id,
+                title="t",
+                source_type=SourceType.pdf,
+                status=status,
+            )
+        )
         await db.commit()
     return nid
 
@@ -73,36 +85,34 @@ async def _add_run(
     tid = task_id or f"task-{uuid.uuid4().hex[:12]}"
     now = datetime.now(timezone.utc)
     async with session_factory() as db:
-        db.add(TaskRun(
-            task_id=tid,
-            task_name=task_name,
-            note_id=note_id,
-            user_id=user_id,
-            status=status,
-            progress=0.3,
-            stage="正在解析文档",
-            attempt=attempt,
-            max_attempts=max_attempts,
-            heartbeat_at=now - timedelta(seconds=heartbeat_ago_seconds),
-            started_at=now - timedelta(seconds=heartbeat_ago_seconds),
-        ))
+        db.add(
+            TaskRun(
+                task_id=tid,
+                task_name=task_name,
+                note_id=note_id,
+                user_id=user_id,
+                status=status,
+                progress=0.3,
+                stage="正在解析文档",
+                attempt=attempt,
+                max_attempts=max_attempts,
+                heartbeat_at=now - timedelta(seconds=heartbeat_ago_seconds),
+                started_at=now - timedelta(seconds=heartbeat_ago_seconds),
+            )
+        )
         await db.commit()
     return tid
 
 
 async def _note_status(session_factory, note_id: str) -> NoteStatus:
     async with session_factory() as db:
-        note = (await db.execute(
-            select(Note).where(Note.id == note_id)
-        )).scalars().first()
+        note = (await db.execute(select(Note).where(Note.id == note_id))).scalars().first()
         return note.status
 
 
 async def _run_status(session_factory, task_id: str) -> TaskStatus:
     async with session_factory() as db:
-        run = (await db.execute(
-            select(TaskRun).where(TaskRun.task_id == task_id)
-        )).scalars().first()
+        run = (await db.execute(select(TaskRun).where(TaskRun.task_id == task_id))).scalars().first()
         return run.status
 
 
@@ -110,9 +120,9 @@ async def _run_status(session_factory, task_id: str) -> TaskStatus:
 # 1. 进度写入与读取
 # ---------------------------------------------------------------------------
 
+
 @pytest.mark.asyncio
 class TestProgressReporting:
-
     async def test_ensure_creates_then_reuses_row(self, test_db):
         """同一 task_id 重复调用应复用记录并递增 attempt（重试语义）"""
         uid = await _make_user(test_db)
@@ -128,9 +138,7 @@ class TestProgressReporting:
         assert second.attempt == 2, "重试必须递增 attempt，而不是新增行"
 
         async with test_db() as db:
-            total = len((await db.execute(
-                select(TaskRun).where(TaskRun.task_id == tid)
-            )).scalars().all())
+            total = len((await db.execute(select(TaskRun).where(TaskRun.task_id == tid))).scalars().all())
         assert total == 1, "同一 task_id 只应有一行"
 
     async def test_progress_is_clamped(self, test_db):
@@ -176,9 +184,9 @@ class TestProgressReporting:
 # 2. 僵尸自愈的判定边界
 # ---------------------------------------------------------------------------
 
+
 @pytest.mark.asyncio
 class TestStaleReaping:
-
     async def test_stale_task_is_reaped_and_note_released(self, test_db):
         """心跳超时 + 笔记卡在 converting → 标记 stale 并把笔记改判失败"""
         uid = await _make_user(test_db)
@@ -209,9 +217,7 @@ class TestStaleReaping:
 
         assert result["reaped"] == 0, "心跳新鲜的任务被误判为僵尸"
         assert await _run_status(test_db, tid) == TaskStatus.running
-        assert await _note_status(test_db, nid) == NoteStatus.converting, (
-            "正常进行中的笔记状态被改动"
-        )
+        assert await _note_status(test_db, nid) == NoteStatus.converting, "正常进行中的笔记状态被改动"
 
     async def test_advanced_note_status_is_not_rolled_back(self, test_db):
         """笔记已被后续任务推进 → 只标记任务，不动笔记
@@ -267,10 +273,17 @@ class TestStaleReaping:
         """heartbeat_at 为 NULL（记录建好后从未心跳）也应按超时处理"""
         tid = f"task-{uuid.uuid4().hex[:12]}"
         async with test_db() as db:
-            db.add(TaskRun(
-                task_id=tid, task_name=CONVERT_TASK, status=TaskStatus.running,
-                progress=0.0, attempt=1, max_attempts=3, heartbeat_at=None,
-            ))
+            db.add(
+                TaskRun(
+                    task_id=tid,
+                    task_name=CONVERT_TASK,
+                    status=TaskStatus.running,
+                    progress=0.0,
+                    attempt=1,
+                    max_attempts=3,
+                    heartbeat_at=None,
+                )
+            )
             await db.commit()
 
         result = await task_run_service.reap_stale_tasks(stale_after_seconds=900)
@@ -281,18 +294,61 @@ class TestStaleReaping:
         """扫描范围必须只含进行中状态；终态一旦混进来就会被反复改判"""
         assert TaskStatus.pending in ACTIVE_TASK_STATUSES
         assert TaskStatus.running in ACTIVE_TASK_STATUSES
-        for terminal in (TaskStatus.succeeded, TaskStatus.failed,
-                         TaskStatus.stale, TaskStatus.cancelled):
+        for terminal in (TaskStatus.succeeded, TaskStatus.failed, TaskStatus.stale, TaskStatus.cancelled):
             assert terminal not in ACTIVE_TASK_STATUSES
+
+    async def test_cancelled_row_with_stale_heartbeat_is_reaped_and_releases_note(self, test_db):
+        """★ 2026-11 审计 01-M4（pipeline-mechanism-plan #32）：取消行心跳超时也要收尾
+
+        此前扫描只匹配 pending/running —— 取消后若 revoke 送达失败（文件
+        broker 无强杀），行停在 cancelled 永远扫不到，笔记永久卡在
+        learning、重跑入口恒 409。修复后 cancelled 同样按心跳超时收尾。
+        """
+        uid = await _make_user(test_db)
+        nid = await _make_note(test_db, uid, NoteStatus.learning)
+        tid = await _add_run(
+            test_db,
+            user_id=uid,
+            note_id=nid,
+            task_name="app.tasks.understand_tasks.understand_document_task",
+            status=TaskStatus.cancelled,
+            heartbeat_ago_seconds=9999,
+        )
+
+        result = await task_run_service.reap_stale_tasks(stale_after_seconds=900)
+
+        assert tid in result["task_ids"], "cancelled 行心跳超时必须被收尾扫描命中"
+        assert await _run_status(test_db, tid) == TaskStatus.stale
+        assert await _note_status(test_db, nid) == NoteStatus.learning_failed, (
+            "笔记必须被释放为可重试失败态，否则重跑入口恒 409"
+        )
+
+    async def test_cancelled_row_with_fresh_heartbeat_is_not_reaped(self, test_db):
+        """反向判据：任务其实还活着（心跳新鲜）时不误收"""
+        uid = await _make_user(test_db)
+        nid = await _make_note(test_db, uid, NoteStatus.learning)
+        tid = await _add_run(
+            test_db,
+            user_id=uid,
+            note_id=nid,
+            task_name="app.tasks.understand_tasks.understand_document_task",
+            status=TaskStatus.cancelled,
+            heartbeat_ago_seconds=0,
+        )
+
+        result = await task_run_service.reap_stale_tasks(stale_after_seconds=900)
+
+        assert tid not in result["task_ids"], "心跳新鲜（任务还活着）不该被收尾"
+        assert await _run_status(test_db, tid) == TaskStatus.cancelled
 
 
 # ---------------------------------------------------------------------------
 # 3. 取消语义
 # ---------------------------------------------------------------------------
 
+
 @pytest.mark.asyncio
 class TestCancellation:
-
     async def test_cancel_marks_cancelled_not_failed(self, test_db):
         """用户主动取消是 cancelled，不是 failed（主动停止不是故障）"""
         uid = await _make_user(test_db)
@@ -329,6 +385,7 @@ class TestCancellation:
 # 4. HTTP 契约
 # ---------------------------------------------------------------------------
 
+
 class TestTaskAPI:
     """HTTP 契约测试
 
@@ -354,12 +411,15 @@ class TestTaskAPI:
         """
         suffix = uuid.uuid4().hex[:8]
         local, _, domain = email.partition("@")
-        resp = self._client().post("/api/auth/register", json={
-            "email": f"{local}+{suffix}@{domain}",
-            # username 只允许 [a-zA-Z0-9]，不能直接截取 email 前缀（含 @ .）
-            "username": re.sub(r"[^a-zA-Z0-9]", "", local) + suffix,
-            "password": "TaskApiPass123!",
-        })
+        resp = self._client().post(
+            "/api/auth/register",
+            json={
+                "email": f"{local}+{suffix}@{domain}",
+                # username 只允许 [a-zA-Z0-9]，不能直接截取 email 前缀（含 @ .）
+                "username": re.sub(r"[^a-zA-Z0-9]", "", local) + suffix,
+                "password": "TaskApiPass123!",
+            },
+        )
         assert resp.status_code in (200, 201), resp.text
         return {"Authorization": f"Bearer {resp.json()['access_token']}"}
 
@@ -391,12 +451,20 @@ class TestTaskAPI:
         asyncio.get_event_loop_policy()
         loop = asyncio.new_event_loop()
         try:
-            loop.run_until_complete(task_run_service.ensure_task_run(
-                tid, CONVERT_TASK, user_id=uid,
-            ))
-            loop.run_until_complete(task_run_service.report_progress(
-                tid, 0.42, stage="正在解析文档",
-            ))
+            loop.run_until_complete(
+                task_run_service.ensure_task_run(
+                    tid,
+                    CONVERT_TASK,
+                    user_id=uid,
+                )
+            )
+            loop.run_until_complete(
+                task_run_service.report_progress(
+                    tid,
+                    0.42,
+                    stage="正在解析文档",
+                )
+            )
         finally:
             loop.close()
 
@@ -418,15 +486,77 @@ class TestTaskAPI:
         tid = f"task-{uuid.uuid4().hex[:12]}"
         loop = asyncio.new_event_loop()
         try:
-            loop.run_until_complete(task_run_service.ensure_task_run(
-                tid, CONVERT_TASK, user_id=owner_id,
-            ))
+            loop.run_until_complete(
+                task_run_service.ensure_task_run(
+                    tid,
+                    CONVERT_TASK,
+                    user_id=owner_id,
+                )
+            )
         finally:
             loop.close()
 
         other_headers = self._auth("intruder@example.com")
         resp = self._client().get(f"/api/tasks/{tid}", headers=other_headers)
         assert resp.status_code == 404, "他人任务必须不可见（404 而非 403，不泄露存在性）"
+
+    def test_real_dispatch_path_assigns_owner(self, test_db):
+        """B1 回归（2026-11 审计 01-B1）：经 begin_task_run（生产接线）建行
+
+        历史事故：生产链路从不传 user_id，task_runs.user_id 恒 NULL，归属
+        校验形同虚设；而旧用例手工种 user_id，绿灯掩盖了死接线。本用例必须
+        走真实接线（伪造 celery task → begin_task_run），并验证
+        「用户 B 拿 A 的 note_id 列任务必须为空」—— 这是
+        pipeline-mechanism-plan.md:43 的验收判据，此前不存在任何测试。
+        """
+        import asyncio
+        from types import SimpleNamespace
+
+        from app.tasks.common import begin_task_run
+
+        headers = self._auth("owner-dispatch@example.com")
+        owner_id = self._client().get("/api/auth/me", headers=headers).json()["id"]
+
+        loop = asyncio.new_event_loop()
+        try:
+            note_id = loop.run_until_complete(_make_note(test_db, owner_id))
+        finally:
+            loop.close()
+
+        tid = f"task-{uuid.uuid4().hex[:12]}"
+        fake_task = SimpleNamespace(
+            request=SimpleNamespace(id=tid),
+            name=CONVERT_TASK,
+            max_retries=0,
+        )
+        assert begin_task_run(fake_task, note_id=note_id) is True
+
+        # 1) 生产写入路径真的把归属落了库
+        loop = asyncio.new_event_loop()
+        try:
+
+            async def _load_run():
+                async with test_db() as db:
+                    return (await db.execute(select(TaskRun).where(TaskRun.task_id == tid))).scalars().first()
+
+            run = loop.run_until_complete(_load_run())
+        finally:
+            loop.close()
+        assert run is not None
+        assert run.user_id == owner_id, "begin_task_run 必须把笔记归属写进 task_runs"
+
+        # 2) 验收判据：用户 B 列 A 的笔记任务 → 空；A 自己 → 1 条
+        other_headers = self._auth("intruder-dispatch@example.com")
+        other_list = self._client().get(f"/api/tasks/note/{note_id}", headers=other_headers).json()
+        assert other_list["total"] == 0, "他人列笔记任务必须为空"
+        owner_list = self._client().get(f"/api/tasks/note/{note_id}", headers=headers).json()
+        assert owner_list["total"] == 1
+
+        # 3) 他人读取/取消同样 404
+        resp = self._client().get(f"/api/tasks/{tid}", headers=other_headers)
+        assert resp.status_code == 404
+        resp = self._client().post(f"/api/tasks/{tid}/cancel", headers=other_headers)
+        assert resp.status_code == 404
 
     def test_retryable_flag_for_failed_task(self, test_db):
         """失败且未超尝试上限 → retryable=true（前端据此显示重试按钮）"""
@@ -438,9 +568,14 @@ class TestTaskAPI:
         tid = f"task-{uuid.uuid4().hex[:12]}"
         loop = asyncio.new_event_loop()
         try:
-            loop.run_until_complete(task_run_service.ensure_task_run(
-                tid, CONVERT_TASK, user_id=uid, max_attempts=3,
-            ))
+            loop.run_until_complete(
+                task_run_service.ensure_task_run(
+                    tid,
+                    CONVERT_TASK,
+                    user_id=uid,
+                    max_attempts=3,
+                )
+            )
             loop.run_until_complete(task_run_service.mark_failed(tid, "转换失败：文件损坏"))
         finally:
             loop.close()
@@ -460,9 +595,13 @@ class TestTaskAPI:
         tid = f"task-{uuid.uuid4().hex[:12]}"
         loop = asyncio.new_event_loop()
         try:
-            loop.run_until_complete(task_run_service.ensure_task_run(
-                tid, CONVERT_TASK, user_id=uid,
-            ))
+            loop.run_until_complete(
+                task_run_service.ensure_task_run(
+                    tid,
+                    CONVERT_TASK,
+                    user_id=uid,
+                )
+            )
         finally:
             loop.close()
 
@@ -470,6 +609,4 @@ class TestTaskAPI:
         assert resp.status_code == 200, resp.text
         body = resp.json()
         assert body["status"] == "cancelled"
-        assert body["terminated"] is False, (
-            "文件 broker 无法强制终止执行中的任务，接口不应声称已终止"
-        )
+        assert body["terminated"] is False, "文件 broker 无法强制终止执行中的任务，接口不应声称已终止"

@@ -259,3 +259,5 @@ htmlcov/
 .coverage
 # 治理报告输出
 _governance/reports/
+# 本地参考资料目录（不入库；此前只在 .git/info/exclude 里，克隆后失效）
+_ref/

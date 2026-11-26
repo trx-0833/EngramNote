@@ -35,8 +35,7 @@ class TestVersionRegistry:
         for name, version in PROMPT_VERSIONS.items():
             assert isinstance(version, str), f"{name} 的版本号不是字符串"
             assert version.isdigit() and int(version) >= 1, (
-                f"{name} 的版本号 {version!r} 不是正整数 —— "
-                f"版本号唯一的用途是排序，字母后缀会分裂出两套排序规则"
+                f"{name} 的版本号 {version!r} 不是正整数 —— 版本号唯一的用途是排序，字母后缀会分裂出两套排序规则"
             )
 
     def test_unknown_prompt_returns_none(self):
@@ -49,28 +48,91 @@ class TestVersionRegistry:
         assert prompt_version("") is None
 
     def test_registry_covers_every_prompt(self):
-        """登记表必须覆盖 prompts.py 里全部提示词入口（多一个少一个都要报）
+        """★ 登记表与提示词入口必须**双向**对得上（G3：修掉反向激励）
 
-        判据：`__all__` 里所有"产出提示词"的名字（函数 + `_SYSTEM_PROMPT` 常量）
-        都应当能对应到版本；反之登记表里不该有已经删掉的提示词。
+        ## 改造前是什么样（审计 §3.4 G3 + 01 §1.3-B2 的实测）
+
+        旧判据是 `len(PROMPT_VERSIONS) >= len(入口)` + 一张**硬编码**的 11 名白名单：
+
+        - **新增一个未登记的提示词 ⇒ PASS**（11 >= 11，白名单也不查它）；
+        - **老实把它登记进去 ⇒ 红**（白名单里没有这个名字）。
+
+        也就是说护栏在教人"别登记"。这不是覆盖不足，是激励方向反了。
+
+        ## 现在的判据：**派生** + 集合相等 + 两个方向都解释
+
+        入口集从 `prompts.__all__` 派生（`*_messages` 去掉后缀即登记名；
+        `*_SYSTEM_PROMPT` 由 `prompts.PROMPT_ENTRY_PROMPTS` 显式声明），
+        然后要求：
+
+        1. **入口 → 登记**：每个入口都能找到一个登记名（漏登记 ⇒ 红，并告诉你怎么补）；
+        2. **登记 → 入口**：每个登记名都有入口（删了提示词却留着登记 ⇒ 红）；
+        3. 白名单**不存在了** —— 加一个提示词不再需要改测试文件。
         """
-        produced = {
-            name for name in prompts.__all__
-            if name.endswith("_messages") or name.endswith("_SYSTEM_PROMPT")
-        }
-        # 会话类提示词由 `create_*_session` 直接引用常量，登记名与常量名不同，
-        # 因此这里做的是"数量与来源"的双向核对，而不是逐名相等。
+        produced = self._prompt_entries()
+
         assert produced, "没有解析到任何提示词入口 —— 这个断言可能已经空转"
-        assert len(PROMPT_VERSIONS) >= len(produced), (
-            f"提示词入口 {len(produced)} 个，版本登记只有 {len(PROMPT_VERSIONS)} 个"
+
+        missing = {entry for entry, name in produced.items() if name is None}
+        assert not missing, (
+            f"这些提示词入口无法对应到登记名: {sorted(missing)}\n"
+            f"  `*_messages` 函数会自动去掉后缀；`*_SYSTEM_PROMPT` 常量必须在 "
+            f"`prompts.PROMPT_ENTRY_PROMPTS` 里显式声明它的登记名。"
         )
-        for name in PROMPT_VERSIONS:
-            assert name in {
-                "summarize_chapter", "extract_knowledge_points", "understanding_session",
-                "generate_questions", "generate_questions_batch", "question_session",
-                "rag_answer", "combined_analysis_session", "generate_extension_knowledge",
-                "infer_card_relations", "grade_short_answer",
-            }, f"登记表里出现了未在文档中说明的名字: {name}"
+
+        entry_names = {name for name in produced.values() if name}
+        unregistered = entry_names - set(PROMPT_VERSIONS)
+        assert not unregistered, (
+            f"这些提示词入口还没有在 prompts.PROMPT_VERSIONS 里登记版本号: "
+            f"{sorted(unregistered)}\n"
+            f"  —— 新增提示词必须登记（否则它产出的行在报表里是「未知」，"
+            f"无法按版本比较质量）。登记之后本条即通过，不需要改测试。"
+        )
+
+        orphaned = set(PROMPT_VERSIONS) - entry_names
+        assert not orphaned, (
+            f"这些登记名找不到对应的提示词入口: {sorted(orphaned)}\n"
+            f"  —— 提示词被删/改名了却留着登记，报表会给出「已登记但永远没有数据」"
+            f"的假警报，把真警报淹掉。"
+        )
+
+    def test_registered_prompts_all_declare_a_sink(self):
+        """★ 登记了就必须有落库去向（D1a：登记 ≠ 落库这件事要可执行）
+
+        改造前 11 个键里**只有 4 个真能落库**（6 个连目标列都没有、
+        1 个有列但无人传值）—— 而 `PROMPT_VERSIONS` 的注释一直暗示"登记了就能
+        按版本比较"。A4 之后 `llm_calls.prompt_version` 兜住了**每一个**调用，
+        于是这条断言可以要求"每键至少一个 sink"，并顺手阻止将来有人加一个
+        "哪儿都不落"的登记键。
+        """
+        sinks = prompts.PROMPT_VERSION_SINKS
+        assert set(sinks) == set(PROMPT_VERSIONS), (
+            "PROMPT_VERSION_SINKS 与 PROMPT_VERSIONS 的键集合不一致 —— "
+            f"少了 {sorted(set(PROMPT_VERSIONS) - set(sinks))}，"
+            f"多了 {sorted(set(sinks) - set(PROMPT_VERSIONS))}"
+        )
+        for name, targets in sinks.items():
+            assert targets, f"{name} 登记了却哪儿都不落 —— 那等于假装有溯源"
+            unknown = set(targets) - set(prompts.PROMPT_VERSION_SINK_COLUMNS)
+            assert not unknown, (
+                f"{name} 声明了未知的落库列 {sorted(unknown)} —— "
+                f"新列必须先加进 PROMPT_VERSION_SINK_COLUMNS（否则报表/测试都不认它）"
+            )
+
+    #: `*_SYSTEM_PROMPT` 常量 → 登记名。派生不出来的必须显式声明。
+    #:
+    #: 这张表**就是** `prompts.PROMPT_ENTRY_PROMPTS`（单一来源）；
+    #: 测试不再自己维护一份，避免又变成"测试里一张表、代码里另一张表"。
+    @staticmethod
+    def _prompt_entries():
+        """从 `prompts.__all__` 派生 `{入口名: 登记名或 None}`"""
+        entries = {}
+        for entry in prompts.__all__:
+            if entry.endswith("_messages"):
+                entries[entry] = entry[: -len("_messages")]
+            elif entry.endswith("_SYSTEM_PROMPT"):
+                entries[entry] = prompts.PROMPT_ENTRY_PROMPTS.get(entry)
+        return entries
 
     def test_version_is_linked_to_prompt_digest(self):
         """★ 核心：版本号与"送给模型的输入摘要"**绑在一起**
@@ -89,8 +151,7 @@ class TestVersionRegistry:
         for scene, entry in GOLDEN.items():
             version, _digest = entry
             assert PROMPT_VERSIONS[scene] == version, (
-                f"{scene} 的版本是 {PROMPT_VERSIONS[scene]}，"
-                f"但摘要表记录的是 {version} —— 改了提示词就请同时升版本"
+                f"{scene} 的版本是 {PROMPT_VERSIONS[scene]}，但摘要表记录的是 {version} —— 改了提示词就请同时升版本"
             )
 
 
@@ -99,8 +160,7 @@ async def _make_user(session_factory) -> str:
 
     uid = str(uuid.uuid4())
     async with session_factory() as db:
-        db.add(User(id=uid, email=f"{uid[:8]}@e.com", username=f"u{uid[:8]}",
-                    hashed_password="x", is_active=True))
+        db.add(User(id=uid, email=f"{uid[:8]}@e.com", username=f"u{uid[:8]}", hashed_password="x", is_active=True))
         await db.commit()
     return uid
 
@@ -110,10 +170,18 @@ async def _make_note(session_factory, user_id: str) -> str:
 
     nid = str(uuid.uuid4())
     async with session_factory() as db:
-        db.add(Note(id=nid, user_id=user_id, title="浮充", source_type=SourceType.pdf,
-                    status=NoteStatus.cleaned, file_size=1,
-                    original_file_path=f"/{user_id}/{nid}.pdf",
-                    original_md_path=f"/{user_id}/{nid}.md"))
+        db.add(
+            Note(
+                id=nid,
+                user_id=user_id,
+                title="浮充",
+                source_type=SourceType.pdf,
+                status=NoteStatus.cleaned,
+                file_size=1,
+                original_file_path=f"/{user_id}/{nid}.pdf",
+                original_md_path=f"/{user_id}/{nid}.md",
+            )
+        )
         await db.commit()
     return nid
 
@@ -123,8 +191,12 @@ class TestCardsCarryVersion:
     """入库路径必须把版本写进去 —— 否则列存在但永远是 NULL（等于没做）"""
 
     POINTS: List[Dict[str, Any]] = [
-        {"card_type": "concept", "title": "浮充", "content": "浮充是蓄电池的一种运行方式。",
-         "source_text": "浮充：蓄电池的一种运行方式。"},
+        {
+            "card_type": "concept",
+            "title": "浮充",
+            "content": "浮充是蓄电池的一种运行方式。",
+            "source_text": "浮充：蓄电池的一种运行方式。",
+        },
     ]
 
     async def test_save_cards_writes_prompt_version(self, test_db):
@@ -135,15 +207,18 @@ class TestCardsCarryVersion:
         nid = await _make_note(test_db, uid)
         async with test_db() as db:
             outcome = await save_cards_idempotent(
-                db, uid, nid, {"chapter_title": "第一章"}, "摘要",
-                self.POINTS, prompt_version=prompt_version("understanding_session"),
+                db,
+                uid,
+                nid,
+                {"chapter_title": "第一章"},
+                "摘要",
+                self.POINTS,
+                prompt_version=prompt_version("understanding_session"),
             )
         assert len(outcome.created) == 1
 
         async with test_db() as db:
-            card = (await db.execute(
-                select(KnowledgeCard).where(KnowledgeCard.note_id == nid)
-            )).scalars().one()
+            card = (await db.execute(select(KnowledgeCard).where(KnowledgeCard.note_id == nid))).scalars().one()
         assert card.prompt_version == PROMPT_VERSIONS["understanding_session"]
 
     async def test_missing_version_stays_null(self, test_db):
@@ -155,13 +230,16 @@ class TestCardsCarryVersion:
         nid = await _make_note(test_db, uid)
         async with test_db() as db:
             await save_cards_idempotent(
-                db, uid, nid, {"chapter_title": "第一章"}, "摘要", self.POINTS,
+                db,
+                uid,
+                nid,
+                {"chapter_title": "第一章"},
+                "摘要",
+                self.POINTS,
             )
 
         async with test_db() as db:
-            card = (await db.execute(
-                select(KnowledgeCard).where(KnowledgeCard.note_id == nid)
-            )).scalars().one()
+            card = (await db.execute(select(KnowledgeCard).where(KnowledgeCard.note_id == nid))).scalars().one()
         assert card.prompt_version is None
 
 
@@ -227,12 +305,10 @@ class TestMigration:
                         f"{table} 没有被 ALTER 补上 prompt_version —— 真库会缺这一列"
                     )
                 # 历史行保持 NULL（不是回填成某一版）
-                card = (await conn.execute(text(
-                    "SELECT prompt_version FROM knowledge_cards WHERE id='c-old'"
-                ))).scalar()
-                quiz = (await conn.execute(text(
-                    "SELECT prompt_version FROM quiz_items WHERE id='q-old'"
-                ))).scalar()
+                card = (
+                    await conn.execute(text("SELECT prompt_version FROM knowledge_cards WHERE id='c-old'"))
+                ).scalar()
+                quiz = (await conn.execute(text("SELECT prompt_version FROM quiz_items WHERE id='q-old'"))).scalar()
         finally:
             await engine.dispose()
 
@@ -259,10 +335,15 @@ class TestMigration:
         nid = await _make_note(test_db, uid)
         async with test_db() as db:
             # 直接插入一行"没有版本"的卡（模拟本列引入之前的历史行）
-            db.add(KnowledgeCard(
-                user_id=uid, note_id=nid, card_type=CardType.concept,
-                title="历史卡片", content="本列引入之前的卡片。",
-            ))
+            db.add(
+                KnowledgeCard(
+                    user_id=uid,
+                    note_id=nid,
+                    card_type=CardType.concept,
+                    title="历史卡片",
+                    content="本列引入之前的卡片。",
+                )
+            )
             await db.commit()
 
         async with test_db() as db:

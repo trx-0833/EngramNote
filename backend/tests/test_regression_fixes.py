@@ -14,8 +14,11 @@ from pathlib import Path
 
 class TestGeneralBannerDeduplicated:
     def test_stream_has_output_side_strip(self):
-        """流式端点必须有输出侧去重，不能只靠提示词"""
-        src = Path("app/api/understanding.py").read_text(encoding="utf-8")
+        """流式端点必须有输出侧去重，不能只靠提示词
+
+        C3（2026-11-20）：流式端点拆到 qa_stream.py，源码断言跟迁。
+        """
+        src = Path("app/api/qa_stream.py").read_text(encoding="utf-8")
         assert "_stripped_leading" in src, "流式端点缺少输出侧横幅去重：只改提示词不构成保证，实测会写两遍"
         # 去重必须在 token 循环里，不是循环之后补一刀
         loop_at = src.index("async for chunk in llm_service.chat_stream")

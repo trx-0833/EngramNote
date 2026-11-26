@@ -25,6 +25,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..models.folder import Folder
 from ..models.note import Note
+from ..utils.insert_order import newest_first
 
 logger = logging.getLogger(__name__)
 
@@ -96,9 +97,7 @@ async def get_folders(
         )
         .outerjoin(
             Note,
-            (Note.folder_id == Folder.id)
-            & (Note.user_id == user_id)
-            & (Note.trashed_at.is_(None)),
+            (Note.folder_id == Folder.id) & (Note.user_id == user_id) & (Note.trashed_at.is_(None)),
         )
         .where(Folder.user_id == user_id, Folder.folder_date >= cutoff_date)
         .group_by(Folder.id)
@@ -158,7 +157,9 @@ async def get_folder_detail(
             Note.user_id == user_id,
             Note.trashed_at.is_(None),
         )
-        .order_by(Note.created_at.desc())
+        # 展示倒序：`created_at` 并列时按插入序 tiebreak（Windows 时钟粒度 ≈15.6ms，
+        # 同一批上传的几篇笔记可以落在同一个刻度上），否则文件夹内的笔记顺序不固定
+        .order_by(*newest_first(Note.created_at))
     )
     notes_result = await db.execute(notes_stmt)
     notes = notes_result.scalars().all()

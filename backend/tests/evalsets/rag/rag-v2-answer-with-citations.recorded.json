@@ -1,0 +1,17 @@
+{
+  "case_id": "rag-v2-answer-with-citations",
+  "content": "浮充是蓄电池的一种长期恒压运行方式，用于补偿自放电并使端电压保持恒定[1]。均充则是短时提高电压的补充充电，用于消除硫化、恢复容量[1]。两者不是替代关系：日常依靠浮充维持，出现异常时才进行短时均充[2]。\n\n依据的段落编号：[1] [2]\n",
+  "extra": {
+    "note": "手写的最小合规样例：`rag_answer`(v2) 在真库 llm_calls 里是 0 次调用，没有真模型产物可用。这一档的绿只证明断言引擎把契约判对了，**不证明**提示词能产出它（跑 --record 才会变成真证据）。",
+    "source_count": 2
+  },
+  "finish_reason": "stop",
+  "latency_ms": null,
+  "messages_digest": "",
+  "model": "(none)",
+  "provenance": "synthetic-contract",
+  "provider": "(none)",
+  "recorded_at": "",
+  "scene": "rag_answer",
+  "usage": {}
+}

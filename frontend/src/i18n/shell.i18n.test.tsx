@@ -108,7 +108,8 @@ describe('侧边栏导航：英文（阶段 1 验收）', () => {
     expect(screen.getByText('Learning')).toBeInTheDocument();
     expect(screen.getByRole('navigation', { name: 'Main navigation' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Collapse sidebar' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Upload material' })).toBeInTheDocument();
+    // C18：inline ↑ icon 已移除，上传改为学习组一级导航项（nav.upload = 'Upload'）
+    expect(screen.getByRole('button', { name: 'Upload' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Sign out' })).toBeInTheDocument();
   });
 

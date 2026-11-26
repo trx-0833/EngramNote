@@ -189,19 +189,11 @@ ERROR_MESSAGES: Dict[str, Dict[str, str]] = {
     # `str(e)`（`versions.py:215`），内容是 `笔记不存在: note_id=...` 这类
     # 带标识符的诊断串。翻译它没有意义（受众是排查问题的人），
     # 所以登记在 UNTRANSLATED_CODES 里。
-    # B2：反馈端点找不到该轮（或不属于当前用户）。两者刻意不区分 —— 说清"不是你的"
-    # 等于确认它存在。文案对用户只说"这条回答不在了"，不带标识符。
-    "QA_TURN_NOT_FOUND": {
-        "zh-CN": "这条回答不存在或已删除",
-        "en": "This answer does not exist or has been deleted",
-    },
+    # （2026-11-19 C1：QA_TURN_NOT_FOUND 随反馈端点归档移除——
+    #  复活配方见 docs/orphan-endpoints-archive.md §2.6。）
     "NOTE_NOT_PERSONAL": {
         "zh-CN": "仅个人笔记可设置关联资料",
         "en": "Only personal notes can have linked materials",
-    },
-    "NOTE_MATERIAL_LINK_NOT_FOUND": {
-        "zh-CN": "笔记-资料关联不存在或无权访问",
-        "en": "The note–material link does not exist or you have no access to it",
     },
     # ── 笔记：带运行期值的校验（`params`）──
     # `NOTE_ROLE_INVALID` 有两种句式：列表接口给"有效值清单"，上传接口不给。
@@ -294,13 +286,8 @@ ERROR_MESSAGES: Dict[str, Dict[str, str]] = {
         "zh-CN": "卡片复习状态不可用",
         "en": "Card review state is unavailable",
     },
-    # 合法值清单**写死在文案里**（不放进占位符）：调用点的清单也是硬编码的
-    # `regular/blind_spot/extension`，把清单塞进 `params` 只会让两边有第二个
-    # 漂移点 —— 改枚举值时要改两处，而文案里那一处不会被编译器发现。
-    "CARD_CATEGORY_INVALID": {
-        "zh-CN": "无效的卡片类别: {category}，合法值为 regular/blind_spot/extension",
-        "en": "Invalid card category: {category}. Valid values are regular/blind_spot/extension",
-    },
+    # （2026-11-19 C1：CARD_CATEGORY_INVALID 随 /knowledge/mastery 归档移除——
+    #  复活配方见 docs/orphan-endpoints-archive.md §2.2。）
     # ── 清洗 ──
     "CLEANING_IN_PROGRESS": {
         "zh-CN": "清洗任务正在进行中，请等待完成或先停止",
@@ -333,7 +320,38 @@ ERROR_MESSAGES: Dict[str, Dict[str, str]] = {
         "zh-CN": "该笔记暂无知识卡片，请先触发理解管道",
         "en": "This note has no knowledge cards yet. Run the understanding pipeline first.",
     },
+    # 重跑理解的投递兜底（2026-11 审计 01-B2）：文案与 raise 处逐字一致
+    # C4（2026-11-20）：影子模式下旧产物不再预先清空——文案改为如实描述
+    "UNDERSTANDING_DISPATCH_FAILED": {
+        "zh-CN": "理解任务投递失败（任务队列暂时不可用），旧内容未受影响，请稍后重试",
+        "en": "Failed to dispatch the understanding task (task queue unavailable). "
+        "Existing content is unaffected. Please retry later.",
+    },
     "EMPTY_QUESTION": {"zh-CN": "问题不能为空", "en": "The question cannot be empty"},
+    # ── 设置页手动备份（2026-11 审计 02 数据资产缺口 → F1）──
+    # 文案与 api/settings.py raise 处逐字一致（test_i18n 会比对）
+    "BACKUP_RATE_LIMITED": {
+        "zh-CN": "备份请求过于频繁，请稍后再试",
+        "en": "Backup requests are too frequent; please try again later",
+    },
+    "BACKUP_FAILED": {
+        "zh-CN": "立即备份未成功完成，请查看后端日志",
+        "en": "The immediate backup did not complete; check the backend logs",
+    },
+    # ── 学习评估（2026-11 审计 06-M7：内部异常不再透传，固定文案进表）──
+    # 文案与 api/assessment.py raise 处逐字一致
+    "ASSESSMENT_COMPARE_FAILED": {
+        "zh-CN": "笔记比对失败，请稍后重试或减少所选笔记",
+        "en": "Note comparison failed. Retry later, or select fewer notes.",
+    },
+    "ASSESSMENT_QUIZ_GENERATE_FAILED": {
+        "zh-CN": "开放性问题生成失败，请稍后重试",
+        "en": "Failed to generate open questions. Please retry later.",
+    },
+    "ASSESSMENT_ANSWER_FAILED": {
+        "zh-CN": "答案评判失败，请稍后重试",
+        "en": "Answer evaluation failed. Please retry later.",
+    },
     # ── 上传 ──
     "UPLOAD_FILE_NAME_EMPTY": {
         "zh-CN": "文件名不能为空",
@@ -470,6 +488,12 @@ ERROR_MESSAGES: Dict[str, Dict[str, str]] = {
     "REVIEW_QUIZ_NOT_FOUND": {
         "zh-CN": "题目不存在或不属于该笔记",
         "en": "The question does not exist or does not belong to this note",
+    },
+    # B1 影子题（2026-11 AI 审计 A-06）：题目在生成中，写路径必须拒绝作答。
+    # 与上一条分开：用户能"等一会儿再来"，而"不存在"只能放弃。
+    "REVIEW_QUIZ_NOT_READY": {
+        "zh-CN": "这道题还在生成中，暂时不能作答，请稍后重试",
+        "en": "This question is still being generated; please try again in a moment",
     },
     # B5：编辑选择题时选项少于 2 个（少于 2 个无法区分对错）
     "QUIZ_OPTIONS_REQUIRED": {
@@ -693,10 +717,10 @@ VALIDATION_ERROR_MESSAGES: Dict[str, str] = {
 UNTRANSLATED_CODES: frozenset = frozenset(
     {
         # ── 上游透传 ──
-        "ASSESSMENT_COMPARE_FAILED",
-        "ASSESSMENT_QUIZ_GENERATE_FAILED",
+        # （ASSESSMENT_COMPARE_FAILED / ASSESSMENT_QUIZ_GENERATE_FAILED /
+        #  ASSESSMENT_ANSWER_FAILED 已于 2026-11 审计 06-M7 改为固定文案进表，
+        #  从本名单移除；ASSESSMENT_ANSWER_REJECTED 仍透传服务层校验原因。）
         "ASSESSMENT_ANSWER_REJECTED",
-        "ASSESSMENT_ANSWER_FAILED",
         "FOLDER_NOT_EMPTY",
         "PROJECT_NOTE_LINK_NOT_FOUND",
         "GRAPH_SUGGESTION_FAILED",
@@ -749,6 +773,25 @@ NOTE_ERROR_MESSAGES: Dict[str, Dict[str, str]] = {
     "原始 Markdown 内容为空": {
         "zh-CN": "原始 Markdown 内容为空",
         "en": "The original Markdown is empty",
+    },
+    # 2026-11 审计 03-V4：convert 三处不再持久化 traceback，改固定诊断句
+    # （完整堆栈只进服务端日志）——整句登记，与写库文案逐字一致。
+    "MinerU 调用异常（详见服务端日志）": {
+        "zh-CN": "MinerU 调用异常（详见服务端日志）",
+        "en": "MinerU raised an exception (see server logs)",
+    },
+    "Markdown 文件读取失败（详见服务端日志）": {
+        "zh-CN": "Markdown 文件读取失败（详见服务端日志）",
+        "en": "Failed to read the Markdown file (see server logs)",
+    },
+    "ASR 转写异常（详见服务端日志）": {
+        "zh-CN": "ASR 转写异常（详见服务端日志）",
+        "en": "ASR transcription raised an exception (see server logs)",
+    },
+    # 2026-11 审计 01-B2：重跑理解的投递兜底落库文案（可重试）
+    "理解任务投递失败（可重试）：任务队列暂时不可用": {
+        "zh-CN": "理解任务投递失败（可重试）：任务队列暂时不可用",
+        "en": "Understanding task could not be dispatched (retryable): task queue unavailable",
     },
     "笔记缺少 Markdown 文件路径": {
         "zh-CN": "笔记缺少 Markdown 文件路径",

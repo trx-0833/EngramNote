@@ -38,6 +38,7 @@
 import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
+import { QueryClientProvider } from '@tanstack/react-query';
 import {
   afterAll,
   afterEach,
@@ -51,6 +52,7 @@ import {
 } from 'vitest';
 
 import type { GraphData, GraphNode, GraphStats, SuggestedRelation } from '../api/client';
+import { createTestQueryClient } from '../api/queryClient';
 import ErrorBoundary from '../components/ErrorBoundary';
 import { ConfirmProvider } from '../components/ConfirmProvider';
 import type { ForceGraphLink, ForceGraphNode } from '../components/graph/types';
@@ -344,17 +346,22 @@ function deferred<T>() {
 }
 
 function renderPage() {
+  // 迁移 5.2 / C7：`useGraphData` 现在用 `useQuery` ⇒ 渲染树必须有取数层。
+  // 用 `createTestQueryClient()`（不重试、不留缓存，理由见 src/api/queryClient.ts）——
+  // 每次渲染一份新实例，用例之间不串缓存。
   return render(
-    // 批次 D3 后半：`useGraphMutations` 的两次确认改走 `useConfirm()`，
-    // 渲染树里必须有这个宿主（层级与 main.tsx 一致）
-    <ConfirmProvider>
-      <MemoryRouter initialEntries={['/graph']}>
-        {/* 与 App.tsx 一致：页面被路由级错误边界包住 */}
-        <ErrorBoundary resetKey="/graph">
-          <KnowledgeGraph />
-        </ErrorBoundary>
-      </MemoryRouter>
-    </ConfirmProvider>,
+    <QueryClientProvider client={createTestQueryClient()}>
+      {/* 批次 D3 后半：`useGraphMutations` 的两次确认改走 `useConfirm()`，
+          渲染树里必须有这个宿主（层级与 main.tsx 一致） */}
+      <ConfirmProvider>
+        <MemoryRouter initialEntries={['/graph']}>
+          {/* 与 App.tsx 一致：页面被路由级错误边界包住 */}
+          <ErrorBoundary resetKey="/graph">
+            <KnowledgeGraph />
+          </ErrorBoundary>
+        </MemoryRouter>
+      </ConfirmProvider>
+    </QueryClientProvider>,
   );
 }
 

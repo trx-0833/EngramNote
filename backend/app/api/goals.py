@@ -94,7 +94,9 @@ async def create_goal(
 
 @router.get("", response_model=GoalListResponse)
 async def list_goals(
-    status_filter: Optional[str] = Query(None, alias="status", description="状态过滤：active / completed / expired / archived / deleted"),
+    status_filter: Optional[str] = Query(
+        None, alias="status", description="状态过滤：active / completed / expired / archived / deleted"
+    ),
     current_user: User = Depends(get_current_user_dependency),
     db: AsyncSession = Depends(get_db),
 ):
@@ -112,7 +114,8 @@ async def list_goals(
         GoalListResponse: 包含目标列表和总数的响应
     """
     # C3：响应前按需刷新活跃目标进度（有防抖，失败降级为缓存值，不阻断响应）
-    await goal_service.refresh_progress_if_stale(current_user.id)
+    # （2026-11 审计 06-M6：按需刷新改用请求会话，不再自建第三套引擎）
+    await goal_service.refresh_progress_if_stale(current_user.id, db)
     goals = await goal_service.list_goals(current_user.id, status_filter, db)
     return GoalListResponse(
         goals=[_build_goal_response(g) for g in goals],
@@ -211,6 +214,7 @@ async def update_goal(
     # 更新 scope 时校验归属，防止引用他人笔记/文件夹（IDOR），见 docs/decisions.md#F-09
     if req.scope_notes is not None or req.scope_folders is not None:
         from ..services.goal_service import _validate_goal_scopes
+
         await _validate_goal_scopes(
             db,
             current_user.id,

@@ -3,8 +3,15 @@
  * @description 提供两种评估模式：
  * 1. 笔记比对：比较学习资料与个人笔记的内容覆盖度、深度和清晰度
  * 2. 开放性问题：基于学习资料生成问题，用户作答后由 AI 评判
+ *
+ * ## 取数（迁移 5.2 / C7，2026-11-20）
+ *
+ * 改动前的三个数据 effect（可评估笔记列表 / quiz 已链接模式的个人笔记 /
+ * compare 已链接对比的"有链接关系的个人笔记"）改为三条按条件启用的 query。
+ * 评估/出题/提交本身是**写操作**（AI 评判、消耗额度），保持手写流程不迁。
  */
-import { useState, useEffect, useRef, useCallback } from 'react';
+import { useState, useEffect, useRef } from 'react';
+import { useQuery } from '@tanstack/react-query';
 import { useSearchParams, useNavigate } from 'react-router-dom';
 import {
   getNotes,
@@ -47,6 +54,28 @@ const SCORE_FILL_CLASS: Record<'high' | 'mid' | 'low', string> = {
 };
 
 /**
+ * 可评估笔记查询的 key（迁移 5.2 / C7）
+ *
+ * 导出成常量而不是在几处写字面量（同 `Dashboard.tsx` 的
+ * `DASHBOARD_QUERY_KEY`：字面量写两遍迟早不一致，而那种不一致**不会报错**）。
+ */
+export const ASSESSMENT_NOTES_QUERY_KEY = ['assessment', 'notes'] as const;
+
+/** 可评估笔记的状态集合（与改动前 `loadNotes` 里的清单逐字一致） */
+const ASSESSABLE_STATUSES = ['converted', 'cleaned', 'archived', 'learning', 'learning_failed'];
+
+/**
+ * 可评估笔记列表（迁移 5.2 / C7）
+ *
+ * 只显示"有内容可评估"的笔记 —— 过滤判据与改动前逐字保留。
+ */
+async function loadAssessableNotes(): Promise<Note[]> {
+  const data = await getNotes(1, 100);
+  // Only show notes that have content available for assessment
+  return data.items.filter((n) => ASSESSABLE_STATUSES.includes(n.status));
+}
+
+/**
  * 「选择笔记」卡片里那个按钮的外观复位。
  *
  * 卡片（`.note-select-card`）的样式没动，动的是**谁接行为**：原来是整个
@@ -74,14 +103,11 @@ export default function LearningAssessment() {
   const preselectedNoteId = searchParams.get('noteId');
 
   const [mode, setMode] = useState<'compare' | 'quiz'>('compare');
-  const [notes, setNotes] = useState<Note[]>([]);
   const [selectedMaterials, setSelectedMaterials] = useState<string[]>([]);
   const [selectedPersonalNotes, setSelectedPersonalNotes] = useState<string[]>([]);
   const [loading, setLoading] = useState(false);
   /** 提交 in-flight 锁（防双击重复提交），见 docs/decisions.md#F-23 */
   const submittingRef = useRef(false);
-  const [notesLoading, setNotesLoading] = useState(true);
-  const [notesError, setNotesError] = useState('');
   const [result, setResult] = useState<AssessmentResult | null>(null);
 
   // Quiz-specific state
@@ -91,44 +117,86 @@ export default function LearningAssessment() {
 
   // 已链接笔记模式相关 state（quiz 模式）
   const [useLinkedMode, setUseLinkedMode] = useState(false);
-  const [linkablePersonalNotes, setLinkablePersonalNotes] = useState<Note[]>([]);
   const [selectedPersonalNoteId, setSelectedPersonalNoteId] = useState<string | null>(null);
   const [linkedMaterials, setLinkedMaterials] = useState<Note[]>([]);
 
   // compare 模式：已链接对比 / 手动选择（默认"已链接对比"）
   const [compareMode, setCompareMode] = useState<'linked' | 'manual'>('linked');
-  const [compareLinkedPersonalNotes, setCompareLinkedPersonalNotes] = useState<Note[]>([]);
-  const [compareLinksLoading, setCompareLinksLoading] = useState(false);
 
-  const loadNotes = useCallback(async () => {
-    try {
-      // Load all notes across pages
-      const data = await getNotes(1, 100);
-      // Only show notes that have content available for assessment
-      const assessableStatuses = [
-        'converted',
-        'cleaned',
-        'archived',
-        'learning',
-        'learning_failed',
-      ];
-      setNotes(data.items.filter((n) => assessableStatuses.includes(n.status)));
-      setNotesError('');
-    } catch (e) {
-      const msg = e instanceof Error ? e.message : t('assessment.loadNotesFailed');
-      console.error('加载笔记失败:', e);
-      setNotesError(msg);
-    } finally {
-      setNotesLoading(false);
-    }
-    // 	 进依赖：语言切换后重新加载时，错误文案要是新语言的
-  }, [t]);
+  /**
+   * 可评估笔记列表（迁移 5.2 / C7，2026-11-20）
+   *
+   * 改动前是 `loadNotes`（`useCallback` + `useEffect`）+ `notes` / `notesLoading`
+   * / `notesError` 三个本地状态。现在由 query 承载；失败重试走 `refetch`。
+   */
+  const {
+    data: notesData,
+    isLoading: notesLoading,
+    error: notesQueryError,
+    refetch: refetchNotes,
+  } = useQuery({
+    queryKey: ASSESSMENT_NOTES_QUERY_KEY,
+    queryFn: loadAssessableNotes,
+  });
+  const notes = notesData ?? [];
+  /**
+   * 失败文案的口径与改动前一致：把**接口自己的话**（`e.message`）接在
+   * 「加载笔记失败: 」后面 —— 没有消息时兜底整句（此时页面会显示两遍
+   * 前缀，改动前同样如此，不是本次引入）。
+   */
+  const notesError = notesQueryError
+    ? notesQueryError instanceof Error
+      ? notesQueryError.message
+      : t('assessment.loadNotesFailed')
+    : '';
 
-  // 挂载时加载数据（数据获取型 effect，同步 setState 豁免）
-  useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    loadNotes();
-  }, [loadNotes]);
+  /**
+   * quiz 模式 + 已链接模式：可选的 personal_note 列表（迁移 5.2 / C7）
+   *
+   * `enabled` 对应改动前 effect 里的 `mode === 'quiz' && useLinkedMode` ——
+   * 关掉时 query 不取数、`data` 为 undefined ⇒ 列表归零（改动前是不发起）。
+   * 失败路径改动前只有 `console.error`（列表保持空），query 的 error 通道
+   * 同样让列表保持空 —— 一致。
+   */
+  const { data: linkableNotesData } = useQuery({
+    queryKey: ['assessment', 'personalNotes'],
+    enabled: mode === 'quiz' && useLinkedMode,
+    queryFn: () => getNotes(1, 100, undefined, 'personal_note'),
+  });
+  const linkablePersonalNotes = linkableNotesData?.items ?? [];
+
+  /**
+   * compare 模式 + 已链接对比：有 material 链接关系的 personal_note（迁移 5.2 / C7）
+   *
+   * 判据逐字保留：并行检查每个 personal_note 是否有链接（单个失败不算整体
+   * 失败，返回 null 过滤掉）。`enabled` 对应改动前 effect 的两个条件。
+   *
+   * ⚠️ `compareLinksLoading` 用 `isFetching` 而不是 `isLoading`：后者在
+   * `enabled: false`（manual 模式）时也可能因 pending 报 true，而改动前的
+   * 标志位在 effect 不运行时恒为 false —— `isFetching` 才是同一语义。
+   */
+  const compareLinkedQuery = useQuery({
+    queryKey: ['assessment', 'compareLinked'],
+    enabled: mode === 'compare' && compareMode === 'linked',
+    queryFn: async () => {
+      const data = await getNotes(1, 100, undefined, 'personal_note');
+      const allPersonalNotes = data.items || [];
+      // 并行检查每个 personal_note 是否有 material 链接
+      const checked = await Promise.all(
+        allPersonalNotes.map(async (n) => {
+          try {
+            const links = await getNoteLinks(n.id);
+            return links.linked_materials.length > 0 ? n : null;
+          } catch {
+            return null;
+          }
+        }),
+      );
+      return checked.filter((n): n is Note => n !== null);
+    },
+  });
+  const compareLinkedPersonalNotes = compareLinkedQuery.data ?? [];
+  const compareLinksLoading = compareLinkedQuery.isFetching;
 
   useEffect(() => {
     if (preselectedNoteId) {
@@ -136,51 +204,6 @@ export default function LearningAssessment() {
       setSelectedMaterials([preselectedNoteId]);
     }
   }, [preselectedNoteId]);
-
-  // quiz 模式 + 已链接模式：加载 personal_note 列表
-  useEffect(() => {
-    if (mode === 'quiz' && useLinkedMode) {
-      const loadPersonalNotes = async () => {
-        try {
-          const data = await getNotes(1, 100, undefined, 'personal_note');
-          setLinkablePersonalNotes(data.items || []);
-        } catch (err) {
-          console.error('加载笔记列表失败:', err);
-        }
-      };
-      loadPersonalNotes();
-    }
-  }, [mode, useLinkedMode]);
-
-  // compare 模式 + 已链接对比：加载所有有 material 链接关系的 personal_note
-  useEffect(() => {
-    if (mode !== 'compare' || compareMode !== 'linked') return;
-    const loadCompareLinkedNotes = async () => {
-      setCompareLinksLoading(true);
-      try {
-        const data = await getNotes(1, 100, undefined, 'personal_note');
-        const allPersonalNotes = data.items || [];
-        // 并行检查每个 personal_note 是否有 material 链接
-        const checked = await Promise.all(
-          allPersonalNotes.map(async (n) => {
-            try {
-              const links = await getNoteLinks(n.id);
-              return links.linked_materials.length > 0 ? n : null;
-            } catch {
-              return null;
-            }
-          }),
-        );
-        setCompareLinkedPersonalNotes(checked.filter((n): n is Note => n !== null));
-      } catch (err) {
-        console.error('加载已链接笔记失败:', err);
-        setCompareLinkedPersonalNotes([]);
-      } finally {
-        setCompareLinksLoading(false);
-      }
-    };
-    loadCompareLinkedNotes();
-  }, [mode, compareMode]);
 
   const materialNotes = notes.filter((n) => n.note_role === 'material' || !n.note_role);
   const personalNotes = notes.filter((n) => n.note_role === 'personal_note');
@@ -401,7 +424,7 @@ export default function LearningAssessment() {
           <button
             className="btn btn-secondary"
             style={{ marginTop: 'var(--space-sm)' }}
-            onClick={loadNotes}
+            onClick={() => void refetchNotes()}
           >
             {t('assessment.retry')}
           </button>

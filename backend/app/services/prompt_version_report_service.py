@@ -31,13 +31,25 @@
 ## 哪些提示词能被这张报表评估（与 4.6 任务书的一处出入）
 
 只有**真的往这两张表里写行**的提示词才有版本可比。在 `app/` 下检索
-`prompt_version` 的调用点，一共**四处**写入点，比「只有 understanding_session
+`prompt_version` 的调用点，一共**四处写入内容表**，比「只有 understanding_session
 与 question_session 两条」多两条：
 
     understanding_session        → knowledge_cards   （understanding_service）
-    combined_analysis_session    → knowledge_cards   （knowledge_link_service 联合分析卡）
     generate_extension_knowledge → knowledge_cards   （knowledge_link_service 拓展卡）
     question_session             → quiz_items        （understand_tasks）
+
+（D4 · 2026-11-22：`combined_analysis_session` 已从这份清单里**摘除**。
+它从未执行过——三重独立证据见 `_agenttmp/ai-audit/01b-rebuttal.md` §D——
+留着它只会让报表永远报一条「已登记但 0 产出」的假警报，而假警报会把真警报
+一起淹掉。它现在既不在 `CONTENT_SOURCES`，也不在 `PROMPT_VERSIONS`；
+后端函数保留为内部工具，理由与复活配方见 `prompts.COMBINED_ANALYSIS_SYSTEM_PROMPT`。）
+
+此外还有**两处写问答历史**（`qa_turns.prompt_version`，A1 起接线）：
+`rag_answer_stream`（`api/qa_stream.py`）与 `note_ask_stream`（`api/notes/ask.py`）。
+它们不产出卡片/题目，因此**不进** `CONTENT_SOURCES` —— 但也不能"扫到了就算漏"。
+2026-11 的修法不是加例外名单，而是给每个写入点声明**目标表**
+（`prompts.PROMPT_VERSION_SINKS` + 本模块的 `_write_site_targets`），
+于是"源码里的写入点 == 声明过的落点"这条断言可以无例外地成立（D1a）。
 
 因此「哪些提示词可能出现在这一列上」必须是**显式声明**（`CONTENT_SOURCES`），
 不能靠猜：把 11 条登记全部当成「可能出现在卡片上」会产生 9 条永远为真的
@@ -75,7 +87,11 @@ from ..models.knowledge_card import KnowledgeCard
 from ..models.quiz_item import QuizItem
 from ..models.review_log import ReviewLog
 from ..models.review_state import ITEM_TYPE_CARD, ITEM_TYPE_QUIZ, ReviewState
-from .llm.prompts import PROMPT_VERSIONS
+from .llm.prompts import (
+    PROMPT_VERSIONS,
+    PROMPT_VERSION_SINKS,
+    QUESTION_SESSION_VERSIONS,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -113,10 +129,22 @@ class ContentSource:
         prompt_name: 登记表里的名字
         kind: 产出哪张表的内容（`card` / `quiz`）
         what: 中文说明，直接出现在报表里（人读的，不是给程序用的）
+        versions: 这条提示词**曾经/将来**可能写进该列的全部版本号（A5 / P0-2 的隐藏阻塞）
+        target_table: 目标表（`knowledge_cards` / `quiz_items`）—— D1a 的"目标表维度"，
+            `tests/test_prompt_version_report.py` 用它把"写入点必须声明"这条断言
+            从"扫到的名字 ⊆ 声明"升级成"**每个写入点都声明了它的落点**"
     """
+
     prompt_name: str
     kind: str
     what: str
+    versions: Tuple[str, ...]
+    target_table: str
+
+    @property
+    def current_version(self) -> Optional[str]:
+        """登记表里的**当前**版本（`PROMPT_VERSIONS` 的值）"""
+        return PROMPT_VERSIONS.get(self.prompt_name)
 
 
 #: 内容生产者的**显式清单**（理由见模块说明：实测四处写入点，不是两处）。
@@ -124,26 +152,58 @@ class ContentSource:
 #: ⚠️ 新增会写 `knowledge_cards` / `quiz_items` 的提示词时必须加到这里，
 #: 否则它的版本会静默地落在报表之外 —— `test_content_sources_cover_every_write_site`
 #: 会在源码里发现新的 `prompt_version` 调用点并让测试失败。
+#:
+#: ## `versions` 为什么是元组而不是单个版本号（A5 / 2026-11-22）
+#:
+#: 报表的归属反查原来是 `PROMPT_VERSIONS.get(name) == version` —— **单值**。
+#: 于是"切到新版本"那一刻，**存量旧版本的行立刻失去生产者**：真库 2574 行
+#: `quiz_items.prompt_version="1"`，而 `question_session` 登记成 `"6"` 之后，
+#: `"1"` 仍在外层 registered 集合里（另外 7 条提示词是 `"1"`）⇒ 报表既不报
+#: "漂移"，也不报"无人归属"，只会给一个**静默的空归属桶**。
+#: 见 `_agenttmp/ai-audit/02b-rebuttal.md` §B。
+#:
+#: 因此这里声明**历史 + 当前 + 已排期**的全部版本号，判据改成 `version in versions`。
+#:
+#: ⚠️ 新增一条版本必须同时在 `versions` 里登记，否则存量行会失去归属；
+#: `test_every_declared_version_is_registered_or_planned` 会核对它与
+#: `PROMPT_VERSIONS` / `QUESTION_PROMPT_BUILDERS` / 计划版本的一致性。
 CONTENT_SOURCES: Tuple[ContentSource, ...] = (
     ContentSource(
         prompt_name="understanding_session",
         kind=KIND_CARD,
         what="理解笔记时抽取的知识卡片",
-    ),
-    ContentSource(
-        prompt_name="combined_analysis_session",
-        kind=KIND_CARD,
-        what="联合分析（笔记 × 学习资料）产出的卡片",
+        # `"1"` = 存量全部卡片（"每个知识点应独立完整"那版）；`"2"` = B4 落地的
+        # "可检验判据版"（C1–C4 + 数量上限公式 + 5 条排除清单，2026-11-22）；
+        # `"7"` = S3 的"厚度版"（T1–T4 厚度判据 + 薄/厚对照样例 + 出处 100–200 字，
+        # 2026-11-24）。注意号是 `"7"` 不是 `"3"`：`"3"` 被 `rag_answer` 占用，
+        # 版本号全局唯一（见 `prompts.PROMPT_VERSIONS` 上方的规则）。
+        # 历史版本必须留在元组里：切版那一刻存量行不能失去生产者声明
+        # （`_agenttmp/ai-audit/02b-rebuttal.md` §B 的同一个坑）。
+        versions=("1", "2", "7"),
+        target_table="knowledge_cards",
     ),
     ContentSource(
         prompt_name="generate_extension_knowledge",
         kind=KIND_CARD,
         what="拓展知识点卡片",
+        versions=("1",),
+        target_table="knowledge_cards",
     ),
     ContentSource(
         prompt_name="question_session",
         kind=KIND_QUIZ,
         what="按卡片生成的练习题",
+        # `"1"` = 存量 2574 行（v1 文本，B3 之前的默认）；
+        # `"4"` / `"5"` = v2 / v3 文本（可复现，A3′ 对照组）；
+        # `"6"` = v4 文本（B3 起的默认版；2026-11-26 起只保证可复现）；
+        # `"8"` = v5 文本（v4 + 收窄的 shortfall 段：四类代码事实禁止上报 + 空数组出口），
+        #         **2026-11-26 起的默认版**。
+        # 为什么是 `"8"` 而不是 `"7"`：版本号全局唯一，`"7"` 是
+        # `understanding_session` 的（见 `prompts.PROMPT_VERSIONS` 上方的规则）。
+        # 这里直接用单一来源元组，切版那一刻存量行不会失去生产者声明
+        # （见本常量上方说明与 `_agenttmp/ai-audit/02b-rebuttal.md` §B）。
+        versions=QUESTION_SESSION_VERSIONS,
+        target_table="quiz_items",
     ),
 )
 
@@ -207,6 +267,7 @@ def _and(*conditions):
 # 聚合查询层
 # ---------------------------------------------------------------------------
 
+
 async def _content_stats(
     db: AsyncSession,
     *,
@@ -241,15 +302,15 @@ async def _content_stats(
         columns.append(func.count().label("content_in_window"))
     if with_mastery:
         columns.append(func.coalesce(func.sum(model.mastery_level), 0.0).label("mastery_sum"))
-        columns.append(
-            func.count(case((model.mastery_level > 0, 1))).label("mastery_positive")
-        )
+        columns.append(func.count(case((model.mastery_level > 0, 1))).label("mastery_positive"))
 
-    rows = (await db.execute(
-        select(model.prompt_version.label("version"), *columns)
-        .where(model.user_id == user_id)
-        .group_by(model.prompt_version)
-    )).all()
+    rows = (
+        await db.execute(
+            select(model.prompt_version.label("version"), *columns)
+            .where(model.user_id == user_id)
+            .group_by(model.prompt_version)
+        )
+    ).all()
 
     out: Dict[Optional[str], Dict[str, Any]] = {}
     for row in rows:
@@ -289,24 +350,21 @@ async def _review_stats(
     if until is not None:
         conditions.append(ReviewLog.review_at < until)
 
-    rows = (await db.execute(
-        select(
-            join_model.prompt_version.label("version"),
-            func.count().label("reviews"),
-            func.count(case((ReviewLog.quality >= PASS_QUALITY, 1))).label("passed"),
-            func.count(distinct(fk_column)).label("reviewed_content"),
+    rows = (
+        await db.execute(
+            select(
+                join_model.prompt_version.label("version"),
+                func.count().label("reviews"),
+                func.count(case((ReviewLog.quality >= PASS_QUALITY, 1))).label("passed"),
+                func.count(distinct(fk_column)).label("reviewed_content"),
+            )
+            .select_from(ReviewLog)
+            .join(join_model, fk_column == join_model.id)
+            .where(*conditions)
+            .group_by(join_model.prompt_version)
         )
-        .select_from(ReviewLog)
-        .join(join_model, fk_column == join_model.id)
-        .where(*conditions)
-        .group_by(join_model.prompt_version)
-    )).all()
-    return {
-        row._mapping["version"]: {
-            k: v for k, v in dict(row._mapping).items() if k != "version"
-        }
-        for row in rows
-    }
+    ).all()
+    return {row._mapping["version"]: {k: v for k, v in dict(row._mapping).items() if k != "version"} for row in rows}
 
 
 async def _state_stats(
@@ -321,30 +379,27 @@ async def _state_stats(
     **不过滤时间窗**：`review_states` 每个学习项只有一行、没有历史，
     「窗口内的间隔」是个不存在的量。把它按窗口切只会得到随窗口跳动的假数字。
     """
-    rows = (await db.execute(
-        select(
-            join_model.prompt_version.label("version"),
-            func.count().label("tracked_items"),
-            func.coalesce(func.sum(ReviewState.lapses), 0).label("lapses"),
-            # 存**总和**而不是平均值：均值无法跨版本再聚合（错的做法是把各版本
-            # 的均值直接平均 —— 条目数不同的版本会被同等加权）。总和可以在
-            # 组装层按 tracked_items 重新折算，单桶与合计于是走同一条公式。
-            func.coalesce(func.sum(ReviewState.interval_days), 0).label("interval_sum"),
+    rows = (
+        await db.execute(
+            select(
+                join_model.prompt_version.label("version"),
+                func.count().label("tracked_items"),
+                func.coalesce(func.sum(ReviewState.lapses), 0).label("lapses"),
+                # 存**总和**而不是平均值：均值无法跨版本再聚合（错的做法是把各版本
+                # 的均值直接平均 —— 条目数不同的版本会被同等加权）。总和可以在
+                # 组装层按 tracked_items 重新折算，单桶与合计于是走同一条公式。
+                func.coalesce(func.sum(ReviewState.interval_days), 0).label("interval_sum"),
+            )
+            .select_from(ReviewState)
+            .join(
+                join_model,
+                _and(ReviewState.item_id == join_model.id, join_model.user_id == user_id),
+            )
+            .where(ReviewState.user_id == user_id, ReviewState.item_type == item_type)
+            .group_by(join_model.prompt_version)
         )
-        .select_from(ReviewState)
-        .join(
-            join_model,
-            _and(ReviewState.item_id == join_model.id, join_model.user_id == user_id),
-        )
-        .where(ReviewState.user_id == user_id, ReviewState.item_type == item_type)
-        .group_by(join_model.prompt_version)
-    )).all()
-    return {
-        row._mapping["version"]: {
-            k: v for k, v in dict(row._mapping).items() if k != "version"
-        }
-        for row in rows
-    }
+    ).all()
+    return {row._mapping["version"]: {k: v for k, v in dict(row._mapping).items() if k != "version"} for row in rows}
 
 
 async def _review_link_quality(
@@ -366,23 +421,36 @@ async def _review_link_quality(
     if until is not None:
         conditions.append(ReviewLog.review_at < until)
 
-    row = (await db.execute(
-        select(
-            func.count().label("reviews_in_window"),
-            func.count(case((
-                _and(ReviewLog.card_id.is_(None), ReviewLog.quiz_id.is_(None)), 1,
-            ))).label("reviews_unattributable"),
-            func.count(case((
-                _and(ReviewLog.card_id.is_not(None), ReviewLog.quiz_id.is_not(None)), 1,
-            ))).label("reviews_linked_to_both"),
-        ).where(*conditions)
-    )).one()
+    row = (
+        await db.execute(
+            select(
+                func.count().label("reviews_in_window"),
+                func.count(
+                    case(
+                        (
+                            _and(ReviewLog.card_id.is_(None), ReviewLog.quiz_id.is_(None)),
+                            1,
+                        )
+                    )
+                ).label("reviews_unattributable"),
+                func.count(
+                    case(
+                        (
+                            _and(ReviewLog.card_id.is_not(None), ReviewLog.quiz_id.is_not(None)),
+                            1,
+                        )
+                    )
+                ).label("reviews_linked_to_both"),
+            ).where(*conditions)
+        )
+    ).one()
     return {key: int(value or 0) for key, value in dict(row._mapping).items()}
 
 
 # ---------------------------------------------------------------------------
 # 组装层
 # ---------------------------------------------------------------------------
+
 
 def _blank_kind_stats(kind: str) -> Dict[str, Any]:
     """一个版本在某一类内容上的统计骨架
@@ -426,9 +494,7 @@ def _finish_kind_stats(stats: Dict[str, Any], kind: str) -> Dict[str, Any]:
     reviews = int(stats.get("reviews") or 0)
     stats["reviews"] = reviews
     stats["passed"] = int(stats.get("passed") or 0)
-    stats["pass_rate_percent"] = (
-        round(stats["passed"] / reviews * 100, 1) if reviews else None
-    )
+    stats["pass_rate_percent"] = round(stats["passed"] / reviews * 100, 1) if reviews else None
 
     tracked = int(stats.get("tracked_items") or 0)
     stats["tracked_items"] = tracked
@@ -446,21 +512,80 @@ def _finish_kind_stats(stats: Dict[str, Any], kind: str) -> Dict[str, Any]:
 
 
 def _registered_versions() -> set:
-    """当前登记表里出现过的全部版本号（每次调用现取，便于测试注入）"""
-    return set(PROMPT_VERSIONS.values())
+    """**能被解释**的全部版本号（每次调用现取，便于测试注入）
+
+    包含两类（A5 之后）：
+
+    1. `PROMPT_VERSIONS` 的当前登记值；
+    2. `CONTENT_SOURCES.versions` 里声明的历史/排期版本。
+
+    第 2 类不可少：`question_session` 登记成 `"1"`，但库里会有 `"4"/"5"`（A3′ 的
+    对照实验）与将来的 `"6"`（B3 切版）。若只认第 1 类，那些行会被判成
+    "有数据但登记表里没有 = 漂移"，凭空造出一个假警报。
+    """
+    versions = set(PROMPT_VERSIONS.values())
+    for source in CONTENT_SOURCES:
+        versions.update(source.versions)
+    return versions
+
+
+def _prompts_declaring(version: Optional[str]) -> List[str]:
+    """**能解释这个版本号**的提示词名（当前登记 + 历史/排期谱系）
+
+    与 `_producers_for` 的区别是"维度"：这里只回答"谁提到过这个版本号"，
+    `_producers_for` 还按内容类别（card/quiz）过滤，回答"谁能产出这张表的内容"。
+    """
+    if version is None:
+        return []
+    names = {name for name, value in PROMPT_VERSIONS.items() if value == version}
+    names.update(source.prompt_name for source in CONTENT_SOURCES if version in source.versions)
+    return sorted(names)
 
 
 def _producers_for(version: Optional[str], kind: str) -> List[str]:
     """可能产出该版本、该类内容的提示词名
 
     `None` 版本不归属任何提示词 —— 这正是「未知」的定义。
+
+    ## 判据是 `version in source.versions`，不是"登记值等于它"（A5）
+
+    旧判据 `PROMPT_VERSIONS.get(name) == version` 是**单值**反查，切版即失血：
+    把 `question_session` 登记成 `"6"` 之后，存量 2574 行 `"1"` 的题**没有任何
+    quiz 侧生产者**，而 `"1"` 又因为别的提示词仍在外层 registered 集合里 ⇒
+    报表不报错、不告警，只给一个静默的空归属桶（审计 Round 1 §A 的失效路径）。
     """
     if version is None:
         return []
-    return [
-        source.prompt_name for source in CONTENT_SOURCES
-        if source.kind == kind and PROMPT_VERSIONS.get(source.prompt_name) == version
-    ]
+    return [source.prompt_name for source in CONTENT_SOURCES if source.kind == kind and version in source.versions]
+
+
+def _write_site_targets() -> Dict[str, str]:
+    """源码里**每一个** `prompt_version(...)` 写入点 → 它的目标表（D1a）
+
+    ## 为什么要把这件事从测试搬到服务里
+
+    `tests/test_prompt_version_report.py` 原来靠一份**临时排除集**
+    （`_NON_CONTENT_WRITE_SITES`）绕开"问答写 `qa_turns`"这件事 ——
+    那是绕行：排除集本身没有任何依据，下一个人加一个真正的卡片写入点时，
+    只要顺手往排除集里塞个名字就能让它变绿。
+
+    根上的修法是让**声明带落点**：`PROMPT_VERSION_SINKS` 里每个提示词都写了
+    它落到哪一列（`knowledge_cards` / `quiz_items` / `qa_turns` / `llm_calls`）。
+    于是"写入内容表的地方必须出现在 `CONTENT_SOURCES` 里"这条断言可以
+    重新成立，且不需要任何例外名单。
+
+    Returns:
+        `{提示词名: 目标表}`，只含**内容表或问答历史表**（不含纯账本列）——
+        纯账本写入由网关统一完成，源码里不会出现字面量调用。
+    """
+    targets: Dict[str, str] = {}
+    for name, sinks in PROMPT_VERSION_SINKS.items():
+        for sink in sinks:
+            table, _, _column = sink.partition(".")
+            if table == "llm_calls":
+                continue  # 账本列由网关统一写，源码里没有 `prompt_version("…")` 字面量
+            targets[name] = table
+    return targets
 
 
 def _registry_section(
@@ -468,39 +593,50 @@ def _registry_section(
     card_content: Dict[Optional[str], Dict[str, Any]],
     quiz_content: Dict[Optional[str], Dict[str, Any]],
 ) -> Dict[str, Any]:
-    """登记的三个状态里「与登记表有关」的两个，外加覆盖范围说明"""
+    """登记的三个状态里「与登记表有关」的两个，外加覆盖范围说明
+
+    ## 「已登记但无数据」现在按 **(提示词, 版本)** 逐条报（A5）
+
+    一条提示词可以声明多个历史版本（`ContentSource.versions`）。若仍按
+    "每条提示词一条"报，`question_session` 就会只报当前版 —— 而 `"4"/"5"`
+    这两版**永远不会有数据**（A3′ 从未跑过），它们各自也是一句有效的
+    「尚未生效」。因此这里对 `versions` 逐个判：
+
+    - 有数据 ⇒ 不报（这一版已经生效过）；
+    - 没数据 ⇒ 报一条，并带上"同表有多少未知版本行"这个前提。
+    """
     without_data: List[Dict[str, Any]] = []
     for source in CONTENT_SOURCES:
-        version = PROMPT_VERSIONS.get(source.prompt_name)
-        if version is None:
-            # 未登记的提示词写进去的是 NULL（`prompt_version()` 的约定），
-            # 那属于「未知」，不构成一个「已登记但没数据」的版本。
-            continue
         table = card_content if source.kind == KIND_CARD else quiz_content
-        entry = table.get(version) or {}
-        if int(entry.get("content_total") or 0) > 0:
-            continue
         unknown_rows = int((table.get(None) or {}).get("content_total") or 0)
-        if unknown_rows:
-            note = (
-                f"这张表里有 {unknown_rows} 行版本未知（NULL）的历史内容 —— "
-                f"它们**可能**就是这条提示词产出的，因此不能据此断定「这一版没有效果」；"
-                f"只有带版本号的新内容入库后才能做版本间比较。"
+        for version in source.versions:
+            entry_stats = table.get(version) or {}
+            if int(entry_stats.get("content_total") or 0) > 0:
+                continue
+            if unknown_rows:
+                note = (
+                    f"这张表里有 {unknown_rows} 行版本未知（NULL）的历史内容 —— "
+                    f"它们**可能**就是这条提示词产出的，因此不能据此断定「这一版没有效果」；"
+                    f"只有带版本号的新内容入库后才能做版本间比较。"
+                )
+            else:
+                note = (
+                    "这一版还没有产出任何内容。如果刚升级过这条提示词，"
+                    "说明这次改动**尚未生效**；如果它一直没被调用过，"
+                    "那说明对应的功能还没被使用。"
+                )
+            without_data.append(
+                {
+                    "prompt_name": source.prompt_name,
+                    "version": version,
+                    "kind": source.kind,
+                    "what": source.what,
+                    "unknown_version_rows_in_table": unknown_rows,
+                    "is_current": version == source.current_version,
+                    "note": note,
+                }
             )
-        else:
-            note = (
-                "这一版还没有产出任何内容。如果刚升级过这条提示词，"
-                "说明这次改动**尚未生效**；如果它一直没被调用过，"
-                "那说明对应的功能还没被使用。"
-            )
-        without_data.append({
-            "prompt_name": source.prompt_name,
-            "version": version,
-            "kind": source.kind,
-            "what": source.what,
-            "unknown_version_rows_in_table": unknown_rows,
-            "note": note,
-        })
+    without_data.sort(key=lambda item: (item["prompt_name"], _parse_version_sort_key(item["version"])))
 
     registered = _registered_versions()
     unregistered: List[Dict[str, Any]] = []
@@ -509,18 +645,20 @@ def _registry_section(
             continue
         cards = card_content.get(version) or {}
         quizzes = quiz_content.get(version) or {}
-        unregistered.append({
-            "version": version,
-            "cards_total": int(cards.get("content_total") or 0),
-            "cards_in_window": int(cards.get("content_in_window") or 0),
-            "quizzes_total": int(quizzes.get("content_total") or 0),
-            "quizzes_in_window": int(quizzes.get("content_in_window") or 0),
-            "note": (
-                "库里有带这个版本号的内容，但 PROMPT_VERSIONS 里没有任何提示词登记为它 —— "
-                "通常意味着数据来自已改名/已删除的登记，或者有人手写过版本号。"
-                "这一组**无法解释**，拿它做版本比较的结论不可信。"
-            ),
-        })
+        unregistered.append(
+            {
+                "version": version,
+                "cards_total": int(cards.get("content_total") or 0),
+                "cards_in_window": int(cards.get("content_in_window") or 0),
+                "quizzes_total": int(quizzes.get("content_total") or 0),
+                "quizzes_in_window": int(quizzes.get("content_in_window") or 0),
+                "note": (
+                    "库里有带这个版本号的内容，但 PROMPT_VERSIONS 里没有任何提示词登记为它 —— "
+                    "通常意味着数据来自已改名/已删除的登记，或者有人手写过版本号。"
+                    "这一组**无法解释**，拿它做版本比较的结论不可信。"
+                ),
+            }
+        )
     unregistered.sort(key=lambda item: _parse_version_sort_key(item["version"]))
 
     covered = {source.prompt_name for source in CONTENT_SOURCES}
@@ -539,12 +677,23 @@ def _registry_section(
 
     return {
         "content_sources": [
-            {"prompt_name": s.prompt_name, "kind": s.kind, "what": s.what}
+            {
+                "prompt_name": s.prompt_name,
+                "kind": s.kind,
+                "what": s.what,
+                # A5：一条提示词可能有多版共存（历史可复现 + 当前 + 已排期），
+                # 报表必须把"它能产出哪些版本"一起说出来 —— 否则读的人会以为
+                # "版本 1 的题"与"版本 6 的题"来自两条不同的提示词。
+                "versions": list(s.versions),
+                "current_version": s.current_version,
+                "target_table": s.target_table,
+            }
             for s in CONTENT_SOURCES
         ],
         "registered_without_data": without_data,
         "unregistered_versions_in_data": unregistered,
         "prompts_not_covered": not_covered,
+        "write_site_targets": _write_site_targets(),
     }
 
 
@@ -572,12 +721,10 @@ def _build_notes(
     quizzes_total = _kind_total("quizzes")
     content_total = cards_total + quizzes_total
     unknown_cards = sum(
-        int((b["cards"] or {}).get("content_total") or 0)
-        for b in buckets if b["prompt_version"] is None
+        int((b["cards"] or {}).get("content_total") or 0) for b in buckets if b["prompt_version"] is None
     )
     unknown_quizzes = sum(
-        int((b["quizzes"] or {}).get("content_total") or 0)
-        for b in buckets if b["prompt_version"] is None
+        int((b["quizzes"] or {}).get("content_total") or 0) for b in buckets if b["prompt_version"] is None
     )
     unknown_total = unknown_cards + unknown_quizzes
 
@@ -593,10 +740,7 @@ def _build_notes(
         # 已经解释过了，再补一句"没有可比较的东西"会让人以为库里什么都没了。
         if requested_version is None:
             if data_quality.get("reviews_in_window"):
-                notes.append(
-                    "当前没有任何卡片或题目，但有复习记录 —— "
-                    "它们复习的是窗口之前产出、或已被删除的内容。"
-                )
+                notes.append("当前没有任何卡片或题目，但有复习记录 —— 它们复习的是窗口之前产出、或已被删除的内容。")
             else:
                 notes.append(
                     "当前既没有卡片/题目，也没有复习记录 —— 没有可比较的东西。"
@@ -637,10 +781,7 @@ def _build_notes(
         # 一个版本号可能被**多条提示词**共用（登记表是"名字 → 版本"，不是反过来）。
         # 此时桶里的内容混着这几条提示词的产出，桶内**无法再区分** ——
         # 不说清楚的话，「v1 表现好」会被误读成「understanding_session 那条好」。
-        shared = [
-            b["label"] for b in buckets
-            if len(set(b["producers"]["cards"]) | set(b["producers"]["quizzes"])) > 1
-        ]
+        shared = [b["label"] for b in buckets if len(set(b["producers"]["cards"]) | set(b["producers"]["quizzes"])) > 1]
         if shared:
             notes.append(
                 f"这些版本号被**多条提示词共用**：{'、'.join(shared)}。"
@@ -662,11 +803,10 @@ def _build_notes(
         )
 
     no_review_versions = [
-        b["label"] for b in buckets
-        if int((b["cards"] or {}).get("content_total") or 0)
-        + int((b["quizzes"] or {}).get("content_total") or 0) > 0
-        and int((b["cards"] or {}).get("reviews") or 0)
-        + int((b["quizzes"] or {}).get("reviews") or 0) == 0
+        b["label"]
+        for b in buckets
+        if int((b["cards"] or {}).get("content_total") or 0) + int((b["quizzes"] or {}).get("content_total") or 0) > 0
+        and int((b["cards"] or {}).get("reviews") or 0) + int((b["quizzes"] or {}).get("reviews") or 0) == 0
     ]
     if no_review_versions:
         notes.append(
@@ -725,34 +865,62 @@ async def get_prompt_version_report(
     since = since if since is not None else until - timedelta(days=DEFAULT_WINDOW_DAYS)
 
     card_content = await _content_stats(
-        db, user_id=user_id, model=KnowledgeCard, since=since, until=until,
+        db,
+        user_id=user_id,
+        model=KnowledgeCard,
+        since=since,
+        until=until,
         with_mastery=True,
     )
     quiz_content = await _content_stats(
-        db, user_id=user_id, model=QuizItem, since=since, until=until,
+        db,
+        user_id=user_id,
+        model=QuizItem,
+        since=since,
+        until=until,
     )
     card_reviews = await _review_stats(
-        db, user_id=user_id, join_model=KnowledgeCard,
-        fk_column=ReviewLog.card_id, since=since, until=until,
+        db,
+        user_id=user_id,
+        join_model=KnowledgeCard,
+        fk_column=ReviewLog.card_id,
+        since=since,
+        until=until,
     )
     quiz_reviews = await _review_stats(
-        db, user_id=user_id, join_model=QuizItem,
-        fk_column=ReviewLog.quiz_id, since=since, until=until,
+        db,
+        user_id=user_id,
+        join_model=QuizItem,
+        fk_column=ReviewLog.quiz_id,
+        since=since,
+        until=until,
     )
     card_states = await _state_stats(
-        db, user_id=user_id, join_model=KnowledgeCard, item_type=ITEM_TYPE_CARD,
+        db,
+        user_id=user_id,
+        join_model=KnowledgeCard,
+        item_type=ITEM_TYPE_CARD,
     )
     quiz_states = await _state_stats(
-        db, user_id=user_id, join_model=QuizItem, item_type=ITEM_TYPE_QUIZ,
+        db,
+        user_id=user_id,
+        join_model=QuizItem,
+        item_type=ITEM_TYPE_QUIZ,
     )
     data_quality = await _review_link_quality(
-        db, user_id=user_id, since=since, until=until,
+        db,
+        user_id=user_id,
+        since=since,
+        until=until,
     )
 
     versions = (
-        set(card_content) | set(quiz_content)
-        | set(card_reviews) | set(quiz_reviews)
-        | set(card_states) | set(quiz_states)
+        set(card_content)
+        | set(quiz_content)
+        | set(card_reviews)
+        | set(quiz_reviews)
+        | set(card_states)
+        | set(quiz_states)
     )
     registered = _registered_versions()
 
@@ -779,20 +947,20 @@ async def get_prompt_version_report(
             state = "unregistered"
             label = f"版本 {item_version}（未登记）"
 
-        buckets.append({
-            "prompt_version": item_version,
-            "label": label,
-            "state": state,
-            "registered_prompts": sorted(
-                name for name, value in PROMPT_VERSIONS.items() if value == item_version
-            ) if item_version is not None else [],
-            "producers": {
-                "cards": _producers_for(item_version, KIND_CARD),
-                "quizzes": _producers_for(item_version, KIND_QUIZ),
-            },
-            "cards": cards,
-            "quizzes": quizzes,
-        })
+        buckets.append(
+            {
+                "prompt_version": item_version,
+                "label": label,
+                "state": state,
+                "registered_prompts": _prompts_declaring(item_version),
+                "producers": {
+                    "cards": _producers_for(item_version, KIND_CARD),
+                    "quizzes": _producers_for(item_version, KIND_QUIZ),
+                },
+                "cards": cards,
+                "quizzes": quizzes,
+            }
+        )
 
     buckets.sort(key=lambda b: _parse_version_sort_key(b["prompt_version"]))
 
@@ -808,8 +976,14 @@ async def get_prompt_version_report(
     #: 直接平均会让条目数少的版本被同等加权（例如 1 条内容 100% 与 100 条内容
     #: 0%，平均成 50%），因此它们一律由合计后的原始计数重新折算。
     SUMMABLE = (
-        "content_in_window", "content_total", "reviewed_content",
-        "reviews", "passed", "tracked_items", "lapses", "interval_sum",
+        "content_in_window",
+        "content_total",
+        "reviewed_content",
+        "reviews",
+        "passed",
+        "tracked_items",
+        "lapses",
+        "interval_sum",
         "mastery_positive",
     )
 
@@ -822,9 +996,7 @@ async def get_prompt_version_report(
                 if field in combined:
                     combined[field] = int(combined[field]) + int(stats.get(field) or 0)
             if kind == KIND_CARD:
-                combined["mastery_sum"] = float(combined["mastery_sum"]) + float(
-                    stats.get("mastery_sum") or 0.0
-                )
+                combined["mastery_sum"] = float(combined["mastery_sum"]) + float(stats.get("mastery_sum") or 0.0)
         return _finish_kind_stats(combined, kind)
 
     # 合计必须在折算**之前**算（折算会 pop 掉 mastery_sum / interval_sum）
@@ -835,12 +1007,8 @@ async def get_prompt_version_report(
 
     registry = _registry_section(card_content=card_content, quiz_content=quiz_content)
     data_quality = dict(data_quality)
-    data_quality["unknown_version_cards"] = int(
-        (card_content.get(None) or {}).get("content_total") or 0
-    )
-    data_quality["unknown_version_quizzes"] = int(
-        (quiz_content.get(None) or {}).get("content_total") or 0
-    )
+    data_quality["unknown_version_cards"] = int((card_content.get(None) or {}).get("content_total") or 0)
+    data_quality["unknown_version_quizzes"] = int((quiz_content.get(None) or {}).get("content_total") or 0)
 
     notes = _build_notes(
         buckets=buckets,

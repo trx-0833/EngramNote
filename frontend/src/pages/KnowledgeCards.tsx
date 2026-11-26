@@ -88,9 +88,14 @@ function groupByNote(
 ): NoteGroup[] {
   const map = new Map<string, KnowledgeCard[]>();
   for (const card of cards) {
-    const list = map.get(card.note_id) || [];
+    // `note_id` 自 2026-11-25 起是 `string | null`（契约 `KnowledgeCardResponse.note_id`：
+    // 物理删除笔记并"提升核心卡片"后该列为 NULL，卡片成为独立节点）。
+    // 分组键把 `null` 归一成 `''`：所有"没有来源笔记"的卡片落进**同一个**分组，
+    // 分组标题仍取后端给的 `note_title`（"独立卡片" / "已删除的笔记"）。
+    const noteId = card.note_id ?? '';
+    const list = map.get(noteId) || [];
     list.push(card);
-    map.set(card.note_id, list);
+    map.set(noteId, list);
   }
   return Array.from(map.entries())
     .map(([noteId, cards]) => ({
@@ -437,6 +442,15 @@ export default function KnowledgeCards() {
         title={t('knowledgeCards.title')}
         actions={
           <>
+            {/* C18：与问题集互链——同一批理解结果的练习面 */}
+            <button
+              className="btn"
+              style={{ fontSize: '0.8rem', padding: '4px 12px' }}
+              onClick={() => navigate('/questions')}
+              title={t('knowledgeCards.crossLinkQuestionsHint')}
+            >
+              {t('knowledgeCards.crossLinkQuestions')}
+            </button>
             <span style={{ color: 'var(--color-text-secondary)', fontSize: '0.875rem' }}>
               {t('knowledgeCards.totalCount', { count: total })}
             </span>

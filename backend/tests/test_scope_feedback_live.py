@@ -57,7 +57,7 @@ async def _seed(db) -> None:
 
 
 def _patch_rag(monkeypatch, *, sources=None):
-    from app.api import understanding
+    from app.api import qa_stream
 
     class _RAG:
         def __init__(self, *_a, **_kw):
@@ -79,8 +79,8 @@ def _patch_rag(monkeypatch, *, sources=None):
             # 关键：桩**不写** A6 的标注 —— 用来验证"标注由代码加"
             yield "这是通用知识的回答。"
 
-    monkeypatch.setattr(understanding, "RAGService", _RAG)
-    monkeypatch.setattr(understanding, "LLMService", _LLM)
+    monkeypatch.setattr(qa_stream, "RAGService", _RAG)
+    monkeypatch.setattr(qa_stream, "LLMService", _LLM)
 
 
 @pytest.mark.asyncio
@@ -122,7 +122,7 @@ class TestScopeAndFeedbackAreLive:
         """
         seen: list = []
 
-        from app.api import understanding
+        from app.api import qa_stream
 
         class _RAG:
             def __init__(self, *_a, **_kw):
@@ -144,8 +144,8 @@ class TestScopeAndFeedbackAreLive:
             async def chat_stream(self, *_a, **_kw):
                 yield "答。"
 
-        monkeypatch.setattr(understanding, "RAGService", _RAG)
-        monkeypatch.setattr(understanding, "LLMService", _LLM)
+        monkeypatch.setattr(qa_stream, "RAGService", _RAG)
+        monkeypatch.setattr(qa_stream, "LLMService", _LLM)
 
         async with test_db() as db:
             await _seed(db)

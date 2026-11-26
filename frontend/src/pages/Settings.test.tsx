@@ -16,7 +16,14 @@ import { LocaleProvider } from '../i18n';
 import { ToastProvider } from '../components/Toast';
 import { ConfirmProvider } from '../components/ConfirmProvider';
 import { AuthProvider } from '../contexts/AuthContext';
-import { getSettings, getSettingsUsage, patchSettings } from '../api/settings';
+import {
+  getBackupStatus,
+  getSettings,
+  getSettingsUsage,
+  patchSettings,
+  triggerBackupNow,
+} from '../api/settings';
+import { exportAllData } from '../api/export';
 import { getReviewStats } from '../api/review';
 import { getLlmUsage } from '../api/llm';
 import { getDevicePrefs, setDevicePref } from '../utils/devicePrefs';
@@ -25,7 +32,10 @@ vi.mock('../api/settings', () => ({
   getSettings: vi.fn(),
   patchSettings: vi.fn(),
   getSettingsUsage: vi.fn(),
+  getBackupStatus: vi.fn(),
+  triggerBackupNow: vi.fn(),
 }));
+vi.mock('../api/export', () => ({ exportAllData: vi.fn() }));
 vi.mock('../api/review', () => ({ getReviewStats: vi.fn() }));
 vi.mock('../api/llm', () => ({ getLlmUsage: vi.fn() }));
 
@@ -34,6 +44,9 @@ const mockedPatch = vi.mocked(patchSettings);
 const mockedUsage = vi.mocked(getSettingsUsage);
 const mockedStats = vi.mocked(getReviewStats);
 const mockedLlm = vi.mocked(getLlmUsage);
+const mockedBackupStatus = vi.mocked(getBackupStatus);
+const mockedBackupNow = vi.mocked(triggerBackupNow);
+const mockedExportAll = vi.mocked(exportAllData);
 
 const BASE = {
   locale: 'zh-CN',
@@ -102,6 +115,18 @@ beforeEach(() => {
     total_accuracy: 66.7,
     total_quizzes: 40,
   } as never);
+  mockedBackupStatus.mockResolvedValue({
+    backup_dir: 'D:/somewhere/_backup',
+    snapshot_count: 3,
+    total_size_bytes: 123456,
+    last_success_at: '2026-11-18T00:30:00',
+    retention_keep: 14,
+  } as never);
+  mockedBackupNow.mockResolvedValue({ mode: 'queued', task_id: 'task-1', ok: null } as never);
+  mockedExportAll.mockResolvedValue({
+    blob: new Blob(['zip-bytes']),
+    filename: 'engramnote-full-export-20261119-120000.zip',
+  });
   mockedLlm.mockResolvedValue({
     since: '2026-10-06T00:00:00Z',
     until: '2026-11-05T00:00:00Z',
@@ -314,12 +339,95 @@ describe('Settings 页', () => {
       }),
     );
 
-    await user.click(await screen.findByRole('checkbox', { name: '简化公式' }));
+    await user.click(await screen.findByRole('checkbox', { name: /简单公式去掉/ }));
     await waitFor(() =>
       expect(mockedPatch).toHaveBeenCalledWith({
         content: { clean_simplify_formula: true },
       }),
     );
+  });
+
+  // ---- 三条清洗开关的文案与样本（C4，2026-11-22）----
+  //
+  // 这一组的判据不是"渲染出来了"，而是**用户能不能认出这是他要的东西**：
+  // 他原话写在 `使用时的想法.txt:5-8`，而旧的标签叫"简化公式 / 规范化空格 /
+  // 规范化标题层级"—— 用户在这个页面上找的就是他自己说的那三件事。
+
+  it('★ 三条清洗开关用用户原话，不再是内部叫法', async () => {
+    renderSettings();
+
+    const contentRegion = await screen.findByRole('region', { name: '内容与生成' });
+    // 用户原话：「…换成 6.34m*61.95m 这样更方便我编辑」
+    expect(
+      within(contentRegion).getByRole('checkbox', { name: /简单公式去掉 \$ 号/ }),
+    ).toBeInTheDocument();
+    // 用户原话：「数字、字母，前后各空一格的识别内容，可以取消其空格」
+    expect(
+      within(contentRegion).getByRole('checkbox', { name: /数字、字母前后多出来的空格取消/ }),
+    ).toBeInTheDocument();
+    // 用户原话：「不能大标题是 ## 内容，小标题也是 ## 内容」
+    expect(
+      within(contentRegion).getByRole('checkbox', { name: /大标题和小标题不再都是/ }),
+    ).toBeInTheDocument();
+    // 旧叫法必须彻底消失（否则页面上两套名字并存，用户还是认不出）
+    expect(within(contentRegion).queryByText('简化公式')).not.toBeInTheDocument();
+    expect(within(contentRegion).queryByText('规范化空格')).not.toBeInTheDocument();
+    expect(within(contentRegion).queryByText('规范化标题层级')).not.toBeInTheDocument();
+  });
+
+  it('★ 公式开关默认关：写明「当前未启用」，并说明存量笔记不会自动重跑', async () => {
+    renderSettings();
+
+    // 后端默认 `clean_simplify_formula=False`（`config.py:513`）——
+    // 用户最容易误解成"打开就立刻作用到已有笔记"，所以这两句必须在页面上。
+    expect(await screen.findByText('当前未启用（默认是关的）')).toBeInTheDocument();
+    expect(screen.getByText(/存量笔记不会自动重跑/)).toBeInTheDocument();
+  });
+
+  it('★ 打开公式开关：状态文案变成「当前已启用」，重跑说明仍留着', async () => {
+    const user = userEvent.setup();
+    renderSettings();
+
+    await user.click(await screen.findByRole('checkbox', { name: /简单公式去掉/ }));
+
+    await waitFor(() =>
+      expect(mockedPatch).toHaveBeenCalledWith({
+        content: { clean_simplify_formula: true },
+      }),
+    );
+    expect(await screen.findByText('当前已启用')).toBeInTheDocument();
+    // 打开 ≠ 已作用到存量笔记 —— 这句不随开关消失
+    expect(screen.getByText(/存量笔记不会自动重跑/)).toBeInTheDocument();
+  });
+
+  it('★ 每个清洗开关都带「改前 / 改后」样本，收在默认折叠的原生 <details> 里', async () => {
+    renderSettings();
+
+    const contentRegion = await screen.findByRole('region', { name: '内容与生成' });
+    const summaries = within(contentRegion).getAllByText('改前 / 改后样本');
+    expect(summaries).toHaveLength(3);
+
+    for (const summary of summaries) {
+      // 原生 `details/summary`：键盘可达、Enter/Space 可开合，
+      // 不用 role="button" + tabIndex 那一套（a11y.spec.ts 对假控件零容忍）。
+      expect(summary.tagName).toBe('SUMMARY');
+      expect(summary.closest('details')).not.toBeNull();
+      expect(summary.closest('details')).not.toHaveAttribute('open');
+    }
+
+    // 样本是**逐字**的：公式样本里必须看得见 LaTeX 记号本身（`\times`），
+    // 空格样本里必须保住**两个**空格 —— 那是这两条规则唯一的意义所在。
+    //
+    // ⚠️ 这几条必须读 `textContent` 而不是 `getByText`：Testing Library 的默认
+    // normalizer 会把连续空白压成一个空格，那样"两个空格 → 一个空格"
+    // 这个样本会**在断言层面自己消失**（正是这次要给人看的东西）。
+    const samples = Array.from(contentRegion.querySelectorAll('pre')).map((el) => el.textContent);
+    expect(samples).toContain('$6.34m \\times 61.95m$');
+    expect(samples).toContain('6.34m*61.95m');
+    expect(samples).toContain('共 10  台机组');
+    expect(samples).toContain('共 10 台机组');
+    expect(samples).toContain('## 一、范围\n## 1.2 保护配置');
+    expect(samples).toContain('## 一、范围\n### 1.2 保护配置');
   });
 
   it('切换字号只写设备本地，不调用后端', async () => {
@@ -387,5 +495,99 @@ describe('Settings 页', () => {
     }
     expect(screen.getAllByRole('button', { name: '重试' })).toHaveLength(3);
     expect(screen.queryByText('读取中…')).not.toBeInTheDocument();
+  });
+
+  // ---- 备份状态 / 立即备份（2026-11-19）----
+
+  it('备份状态行渲染快照数、大小与保留策略', async () => {
+    renderSettings();
+
+    const dataRegion = await screen.findByRole('region', { name: '数据与关于' });
+    expect(within(dataRegion).getByText(/3 份快照/)).toBeInTheDocument();
+    expect(within(dataRegion).getByText(/121 KB/)).toBeInTheDocument();
+    expect(within(dataRegion).getByText(/上次/)).toBeInTheDocument();
+    expect(within(dataRegion).getByText('保留最近 14 份')).toBeInTheDocument();
+    expect(within(dataRegion).queryByText('还没有成功备份')).not.toBeInTheDocument();
+  });
+
+  it('从未成功备份时显示占位而不是空串', async () => {
+    mockedBackupStatus.mockResolvedValueOnce({
+      backup_dir: 'D:/_backup',
+      snapshot_count: 0,
+      total_size_bytes: 0,
+      last_success_at: null,
+      retention_keep: 14,
+    } as never);
+    renderSettings();
+
+    expect(await screen.findByText('还没有成功备份')).toBeInTheDocument();
+  });
+
+  it('点「立即备份」：触发 POST、成功 toast、刷新状态行', async () => {
+    const user = userEvent.setup();
+    renderSettings();
+
+    await user.click(await screen.findByRole('button', { name: '立即备份' }));
+
+    await waitFor(() => expect(mockedBackupNow).toHaveBeenCalledTimes(1));
+    expect(await screen.findByText('备份已触发')).toBeInTheDocument();
+    // 完成后刷新状态（初始查询 1 次 + refetch 1 次）
+    await waitFor(() => expect(mockedBackupStatus.mock.calls.length).toBeGreaterThanOrEqual(2));
+  });
+
+  it('立即备份失败时弹错误 toast，按钮恢复可用', async () => {
+    mockedBackupNow.mockRejectedValueOnce(new Error('429'));
+    const user = userEvent.setup();
+    renderSettings();
+
+    const button = await screen.findByRole('button', { name: '立即备份' });
+    await user.click(button);
+
+    expect(await screen.findByText('备份失败')).toBeInTheDocument();
+    await waitFor(() => expect(button).toBeEnabled());
+  });
+
+  it('备份状态读取失败时显示错误与重试', async () => {
+    mockedBackupStatus.mockRejectedValueOnce(new Error('backup down'));
+    renderSettings();
+
+    expect(await screen.findByText('读取失败，请重试。')).toBeInTheDocument();
+    expect((await screen.findAllByRole('button', { name: '重试' })).length).toBeGreaterThanOrEqual(
+      1,
+    );
+  });
+
+  // ---- 导出全部数据（2026-11-19）----
+
+  it('点「导出全部」：走 export-all 下载链路并释放 blob URL', async () => {
+    const createObjectURL = vi.fn(() => 'blob:export-all');
+    const revokeObjectURL = vi.fn();
+    window.URL.createObjectURL = createObjectURL;
+    window.URL.revokeObjectURL = revokeObjectURL;
+
+    try {
+      const user = userEvent.setup();
+      renderSettings();
+
+      await user.click(await screen.findByRole('button', { name: '导出全部' }));
+
+      await waitFor(() => expect(mockedExportAll).toHaveBeenCalledTimes(1));
+      expect(await screen.findByText('导出已开始')).toBeInTheDocument();
+      // revokeObjectURL 必须被调用（不释放会把整个 ZIP 钉在内存里）
+      await waitFor(() => expect(revokeObjectURL).toHaveBeenCalledTimes(1));
+    } finally {
+      // jsdom 没有真实现，恢复占位避免影响其它用例
+      vi.restoreAllMocks();
+    }
+  });
+
+  it('导出全部失败时弹错误 toast', async () => {
+    mockedExportAll.mockRejectedValueOnce(new Error('export down'));
+    const user = userEvent.setup();
+    renderSettings();
+
+    await user.click(await screen.findByRole('button', { name: '导出全部' }));
+
+    expect(await screen.findByText('导出失败')).toBeInTheDocument();
   });
 });

@@ -1,0 +1,18 @@
+{
+  "case_id": "quiz-v1-autodev-sync",
+  "content": "{\n  \"questions\": [\n    {\n      \"card_index\": 1,\n      \"question_type\": \"choice\",\n      \"difficulty\": \"easy\",\n      \"question\": \"同期装置在同期条件满足时发出什么信号？\",\n      \"answer\": \"A\",\n      \"options\": [\n        \"A.合闸脉冲\",\n        \"B.跳闸脉冲\",\n        \"C.报警信号\",\n        \"D.调速脉冲\"\n      ],\n      \"explanation\": \"同期装置具有同期检测和调节功能，当同期条件满足时发出合闸脉冲。\"\n    },\n    {\n      \"card_index\": 2,\n      \"question_type\": \"choice\",\n      \"difficulty\": \"easy\",\n      \"question\": \"当电压差超出定值范围时，同期装置输出调节脉冲到哪里？\",\n      \"answer\": \"A\",\n      \"options\": [\n        \"A.励磁装置，用于调节机端电压\",\n        \"B.调速器，用于调节机组转速\",\n        \"C.合闸回路，用于发出合闸令\",\n        \"D.信号回路，用于发出报警\"\n      ],\n      \"explanation\": \"当电压差超出定值范围时，同期装置输出调节脉冲到励磁装置调节机端电压。\"\n    },\n    {\n      \"card_index\": 3,\n      \"question_type\": \"choice\",\n      \"difficulty\": \"easy\",\n      \"question\": \"SA3是什么把手？\",\n      \"answer\": \"A\",\n      \"options\": [\n        \"A.“无压/切除/同期”无压方式把手\",\n        \"B.“自动/切除/手动”同期方式选择把手\",\n        \"C.“切除/合闸”把手\",\n        \"D.“切除/选择”同期点选择把手\"\n      ],\n      \"explanation\": \"SA3位于LCUC柜，为“无压/切除/同期”无压方式把手，用于选择断路器合闸方式。\"\n    },\n    {\n      \"card_index\": 4,\n      \"question_type\": \"choice\",\n      \"difficulty\": \"easy\",\n      \"question\": \"在手动准同期方式下，可通过哪个把手增减机组转速？\",\n      \"answer\": \"A\",\n      \"options\": [\n        \"A.SA4\",\n        \"B.SA3\",\n        \"C.SA5\",\n        \"D.SA6\"\n      ],\n      \"explanation\": \"SA4为“增速/切除/减速”频率/有功把手，在手动准同期方式下，可通过该把手增减机组转速。\"\n    },\n    {\n      \"card_index\": 5,\n      \"question_type\": \"choice\",\n      \"difficulty\": \"easy\",\n      \"question\": \"下列哪项不属于机组同期系统的组成部分？\",\n      \"answer\": \"D\",\n      \"options\": [\n        \"A.一台南自SDQ801自动准同期装置\",\n        \"B.两个同期检查继电器TJJ1-2\",\n        \"C.一个上海浦江MZ1整步表\",\n        \"D.一套发电机出口断路器GCB\"\n      ],\n      \"explanation\": \"机组同期由一台南自SDQ801自动准同期装置、两个同期检查继电器TJJ1-2、一个上海浦江MZ1整步表以及机组LCU C柜上的相关操作把手组成。\"\n    },\n    {\n      \"card_index\": 6,\n      \"question_type\": \"choice\",\n      \"difficulty\": \"easy\",\n      \"question\": \"SA7用作什么把手？\",\n      \"answer\": \"A\",\n      \"options\": [\n        \"A.同期点选择把手\",\n        \"B.合闸把手\",\n        \"C.电压调节把手\",\n        \"D.同期方式选择把手\"\n      ],\n      \"explanation\": \"SA7位于LCUC柜，为“切除/选择”机组出口断路器把手，用作同期点选择把手。\"\n    },\n    {\n      \"card_index\": 7,\n      \"question_type\": \"choice\",\n      \"difficulty\": \"easy\",\n      \"question\": \"自动准同期合闸成功后，同期装置的状态如何？\",\n      \"answer\": \"A\",\n      \"options\": [\n        \"A.自动退出\",\n        \"B.保持投入\",\n        \"C.发出报警\",\n        \"D.需手动退出\"\n      ],\n      \"explanation\": \"自动准同期通过同期装置实现，满足时自动发出合闸令，合闸成功后自动退出同期装置。\"\n    },\n    {\n      \"card_index\": 8,\n      \"question_type\": \"choice\",\n      \"difficulty\": \"easy\",\n      \"question\": \"示例水电站SDQ801控制器采用哪种配置方式？\",\n      \"answer\": \"A\",\n      \"options\": [\n        \"A.单控制器方式\",\n        \"B.双控制器方式\",\n        \"C.三控制器方式\",\n        \"D.无控制器方式\"\n      ],\n      \"explanation\": \"SDQ801可通过配置控制器模件SIG配置为单控制器或双控制器方式；示例水电站采用单控制器方式。\"\n    }\n  ]\n}",
+  "extra": {
+    "baseline_version_filter": "1",
+    "note": "从真库 quiz_items 行还原成模型的原始响应形状（card_index 按卡片顺序重排）",
+    "question_count": 8
+  },
+  "finish_reason": "",
+  "latency_ms": null,
+  "messages_digest": "",
+  "model": "(见 llm_calls；题目行本身就是真模型产物)",
+  "provenance": "db:quiz_items",
+  "provider": "deepseek",
+  "recorded_at": "2026-10-19 14:31:57",
+  "scene": "question_session",
+  "usage": {}
+}

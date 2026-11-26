@@ -5,7 +5,8 @@ from datetime import datetime
 from pathlib import Path
 from typing import Optional
 
-from .asr_engine import ASREngine, generate_title, has_punctuation, restore_punctuation
+from .asr_engine import ASREngine
+from .post_process import generate_title, has_punctuation, restore_punctuation
 from ..asr_llm_config import _load_llm_config as _load_llm_config_impl
 from .audio_utils import (
     check_ffmpeg,
@@ -127,27 +128,86 @@ def _get_audio_chunks(
     logger.info("VAD 未检测到语音段，降级为固定时长切分")
     audio, audio_sr = load_audio_as_wav(audio_path, target_sr=SAMPLE_RATE)
     chunks = split_audio_by_chunks(
-        audio, sr=SAMPLE_RATE,
+        audio,
+        sr=SAMPLE_RATE,
         chunk_duration_s=chunk_duration_s,
         overlap_duration_s=overlap_duration_s,
     )
     return chunks, [], True
 
 
-def _post_process(
+def _resolve_asr_locale(detected_lang: Optional[str], explicit: Optional[str] = None) -> Optional[str]:
+    """决定这两段后处理提示词用哪种语言（D5 · 2026-11-22）
+
+    ## 三级来源，优先级从高到低
+
+    1. **显式传入**的 `convert(locale=...)`（调用方明确知道用户语言时）；
+    2. **ASR 检测到的语言**（`Qwen3ASRModel` 的 `result.language`，如 `Chinese` / `English`）；
+    3. `None` —— 交给 `prompts._resolve_locale` 走它自己的回落
+       （`llm_context(locale=...)` → `core.i18n.DEFAULT_LOCALE`）。
+
+    ## 为什么第 2 级要在这里做（而不是让 prompts 层猜）
+
+    `prompts._resolve_locale` 只认**界面语言**（`zh-CN` / `en`），它不知道
+    "这段音频是什么语言"。而这两段提示词的正确答案首先取决于**音频**：
+    一段英文讲座的转写拿到中文标点指令，结果必然是中英混排
+    （审计 P1-11 的第二个症状）。检测语言是 ASR 侧独有的信息，
+    所以映射表放在这里、`prompts` 那边仍然只做规范化。
+
+    ⚠️ 映射不出来（如 `Japanese`）时返回 `None` —— **不猜**。猜成 `en` 会让
+    日语音频收到英文指令，那和改造前"一律中文"是同一类错误的镜像。
+    """
+    if explicit:
+        return explicit
+    if not detected_lang:
+        return None
+    # `Qwen3ASRModel` 返回的是语言**名**（首字母大写），不是 locale 码
+    mapped = _ASR_LANGUAGE_TO_LOCALE.get(detected_lang.strip().lower())
+    return mapped
+
+
+#: ASR 检测语言名 → 提示词 locale。只登记**已经有提示词**的两种：
+#: 其余语言回落 `None`（由 `prompts` 走默认中文），因为把中文提示词给日语
+#: 与把英文提示词给日语一样糟 —— 后者只是看起来更"国际化"。
+_ASR_LANGUAGE_TO_LOCALE: dict[str, str] = {
+    "chinese": "zh-CN",
+    "mandarin": "zh-CN",
+    "english": "en",
+}
+
+
+async def _post_process(
     raw_text: str,
     file_path: Path,
     enable_punctuation: bool,
     enable_title_generation: bool,
     api_key: Optional[str],
-    base_url: str,
-    llm_model: str,
+    detected_lang: Optional[str] = None,
+    locale: Optional[str] = None,
 ) -> tuple[str, str]:
+    """标点恢复 + 标题生成（**都走 LLM 网关**，D5 · 2026-11-22）
+
+    ## 与改造前的三点差别
+
+    1. `restore_punctuation` / `generate_title` 现在在 `post_process.py`，
+       走 `LLMService.chat(scene=...)` ⇒ 记账/配额/缓存/归因/版本报表全部拿到
+       （此前是裸 `openai.OpenAI`，五项全盲）；
+    2. 语言不再硬编码中文：按 `_resolve_asr_locale` 选，英文音频拿到英文指令；
+    3. 变成 `async`（网关是异步的）⇒ `convert()` 也跟着变成 `async def`。
+
+    ## 为什么仍然收 `api_key` 却不再传 `base_url` / `model`
+
+    `api_key` 只用来回答一个**降级问题**：「这次转写有没有可用的 LLM？」
+    没有就整段跳过（不花任何调用，也不产生一堆失败记账行）。
+    而 base_url / model 现在是网关的属性 —— 传进来只会制造第二份配置来源
+    （`converter._load_llm_config` 的注释里记过这个坑）。
+    """
+    resolved_locale = _resolve_asr_locale(detected_lang, locale)
     final_text = raw_text
 
-    if enable_punctuation and not has_punctuation(raw_text) and api_key:
+    if enable_punctuation and api_key and not has_punctuation(raw_text):
         try:
-            final_text = restore_punctuation(raw_text, api_key, base_url, llm_model)
+            final_text = await restore_punctuation(raw_text, locale=resolved_locale)
         except Exception as e:
             logger.warning("标点恢复失败，使用原始文本: %s", e)
             final_text = raw_text
@@ -155,14 +215,14 @@ def _post_process(
     title = file_path.stem
     if enable_title_generation and api_key:
         try:
-            title = generate_title(final_text, api_key, base_url, llm_model)
+            title = await generate_title(final_text, locale=resolved_locale)
         except Exception as e:
             logger.warning("标题生成失败，使用文件名: %s", e)
 
     return final_text, title
 
 
-def convert(
+async def convert(
     file_path: str | Path,
     language: Optional[str] = None,
     use_cache: bool = True,
@@ -172,6 +232,7 @@ def convert(
     chunk_duration_s: int = CHUNK_DURATION_S,
     overlap_duration_s: int = OVERLAP_DURATION_S,
     cache_dir: Optional[str | Path] = None,
+    locale: Optional[str] = None,
 ) -> ConversionResult:
     """
     将音视频文件转换为结构化 Markdown 文本。
@@ -182,9 +243,27 @@ def convert(
     3. 音视频分离（视频文件）
     4. VAD 语音检测与分块（失败时降级为固定时长切分）
     5. 逐片 ASR 转录与拼接
-    6. 标点恢复（可选）
-    7. 标题生成（可选）
+    6. 标点恢复（可选，**走 LLM 网关**）
+    7. 标题生成（可选，**走 LLM 网关**）
     8. 缓存写入
+
+    ## 2026-11-22（D5）：这个函数变成了 `async`
+
+    第 6/7 步现在走 `LLMService`（网关是异步的）⇒ 调用方必须 `await`。
+    全仓唯一调用方是 `tasks/convert_tasks.py::_convert_document`（本身就是
+    `async def`），所以这次改动只有一处接线。
+
+    ## `locale` 是**界面/用户语言**，不是 `language`（ASR 识别语言）
+
+    两个参数容易混，含义不同：
+
+    - `language`（如 `"Chinese"`）传给 `Qwen3ASRModel.transcribe`，**约束识别**；
+    - `locale`（如 `"en"` / `"zh-CN"`）决定第 6/7 步的**提示词语言**。
+      不传时按 `detected_lang` 推断（见 `_resolve_asr_locale`），
+      再不行交给 `prompts._resolve_locale` 的默认回落。
+
+    Args:
+        locale: 后处理提示词的语言；None = 按检测语言 / 上下文推断
     """
     file_path = Path(file_path)
 
@@ -209,7 +288,11 @@ def convert(
             audio_path = temp_wav_path
 
         chunks, vad_segments, used_fallback = _get_audio_chunks(
-            file_path, audio_path, chunk_duration_s, overlap_duration_s, vad_threshold,
+            file_path,
+            audio_path,
+            chunk_duration_s,
+            overlap_duration_s,
+            vad_threshold,
         )
 
         if not chunks:
@@ -222,6 +305,8 @@ def convert(
             )
 
         engine = ASREngine.get_instance()
+        # ⚠️ 转写是**同步阻塞**的本地推理（CPU 上几分钟）。这里保持原样不动：
+        # 把它线程化属于另一个问题（阻塞事件循环），D5 的范围只有"后处理走网关"。
         raw_text, detected_lang = engine.transcribe_chunks(
             chunks,
             language=language,
@@ -236,27 +321,35 @@ def convert(
                 success=False,
             )
 
-        api_key, base_url, llm_model = _load_llm_config()
+        # 只需要 api_key 来回答"这次有没有可用的 LLM"（没有就整段跳过）。
+        # base_url / model 不再需要 —— 它们是网关的属性，传进来只会制造第二份配置来源。
+        api_key, _base_url, _llm_model = _load_llm_config()
 
-        final_text, title = _post_process(
-            raw_text, file_path,
-            enable_punctuation, enable_title_generation,
-            api_key, base_url, llm_model,
+        final_text, title = await _post_process(
+            raw_text,
+            file_path,
+            enable_punctuation,
+            enable_title_generation,
+            api_key,
+            detected_lang=detected_lang,
+            locale=locale,
         )
 
         markdown_content = _format_markdown(title, final_text, source_type, detected_lang)
 
         metadata = {
             "detected_language": detected_lang,
-            "vad_segments": [
-                {"start_ms": s.start_ms, "end_ms": s.end_ms} for s in vad_segments
-            ],
+            "vad_segments": [{"start_ms": s.start_ms, "end_ms": s.end_ms} for s in vad_segments],
             "chunk_count": len(chunks),
             "chunk_duration_s": chunk_duration_s,
             "overlap_duration_s": overlap_duration_s,
             "transcribed_at": datetime.now().isoformat(),
             "punctuation_restored": enable_punctuation and not has_punctuation(raw_text),
             "title_generated": enable_title_generation and bool(api_key),
+            # D5：把"后处理用的是哪种语言"记进 metadata。
+            # 不记的话，用户反馈"英文音频的标点很奇怪"时无从判断是检测错了语言
+            # 还是提示词选错了 —— 而这两件事的修法完全不同。
+            "post_process_locale": _resolve_asr_locale(detected_lang, locale),
             "used_vad_fallback": used_fallback,
         }
 

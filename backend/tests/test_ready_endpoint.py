@@ -102,7 +102,7 @@ async def _seed_chunks(
 
     from sqlalchemy import insert
 
-    from app.models.chunk import Chunk
+    from app.models.chunk import Chunk, pack_vector
     from app.models.note import Note, NoteStatus, SourceType
     from app.models.user import User
 
@@ -144,6 +144,11 @@ async def _seed_chunks(
                     # 已嵌入的行带上模型与维度（`/ready` 的向量快照读的就是这两列）
                     embedding_model=model if has else None,
                     embedding_dim=dim if has else None,
+                    # 2026-11-23：**真的**带上向量字节。`checks.chunks_missing_embedding`
+                    # 的判据是 `has_embedding=0 OR embedding IS NULL` —— 只置
+                    # `has_embedding=True` 而 `embedding` 仍为 NULL 的"已嵌入"行会被
+                    # （正确地）算成缺向量，那会让本类的用例互相污染。
+                    embedding=pack_vector([0.1, 0.2]) if has else None,
                 )
             )
         await db.commit()
@@ -180,14 +185,33 @@ def _pin_broker(monkeypatch, tmp_path: Path, *, backend: str = "local") -> Path:
 
 @pytest.mark.asyncio
 class TestReadinessWithHealthyDatabase:
-    async def test_ready_when_database_is_usable(self, test_db):
-        """★ 一切正常：200 + ready，数据库检查为 ok"""
+    async def test_ready_when_database_is_usable(self, test_db, tmp_path, monkeypatch):
+        """★ 一切正常：200 + ready，数据库检查为 ok
+
+        ⚠️ 2026-11-25 起 `status` 是三态（`ready` / `warning` / `not_ready`），
+        而 `warning` 由 `checks` 里**任何一项非 ok** 触发。所以"全绿"这条用例
+        必须把模型选择记录钉成**未降级**：否则它读的是仓库里那份真实落盘记录
+        （此刻正是 `degraded:true`），于是"一切正常"的前提不成立 ——
+        那正是这次审计的现场，见 `test_backlog_is_a_warning_not_a_failure`。
+        """
+        _ModelStateFixture.pin(monkeypatch, tmp_path)
+        _ModelStateFixture.write(
+            degraded=False,
+            effective_model="BAAI/bge-m3",
+            reason_code="ok",
+            reason="可用内存 6.2GB ≥ 阈值 4.0GB，载入主模型 BAAI/bge-m3",
+            available_memory_gb=6.2,
+        )
+        _pin_settings(monkeypatch)
+
         async with _client() as client:
             resp = await client.get("/ready")
 
         assert resp.status_code == 200, resp.text
         body = resp.json()
         assert body["status"] == "ready"
+        assert body["checks_warnings"] == 0, body["checks_summary"]
+        assert "3/3 项 ok" in body["checks_summary"], body["checks_summary"]
         assert body["database"] == {"status": "ok", "reason": None}
         assert body["app"], "响应里没有应用名（与 /health 的字段对齐）"
 
@@ -330,20 +354,33 @@ class TestReadinessWithHealthyDatabase:
         # 这样就绪探针与后台补嵌入任务看的是同一个数字（原来各说各话）。
         assert body["index"]["source"] == "pending_counts"
 
-    async def test_index_backlog_does_not_flip_readiness(self, test_db):
+    async def test_index_backlog_does_not_flip_readiness(self, test_db, tmp_path, monkeypatch):
         """★ 积压是**报告项**：有积压照样 200
 
         与"深队列不翻转就绪"同一条判据（忙/积压 ≠ 坏）。若把它做成就绪判据，
         任何一次"刚导入还没补向量"都会让实例被判为未就绪 —— 那是把
         "检索质量暂时降级"错当成"这个实例不能干活"。
+
+        ⚠️ 2026-11-25：`index.pending_embeddings` 仍然不参与任何判定
+        （它不在 `checks` 里）；这里的 5 条缺向量也**没超过**
+        `chunks_missing_embedding` 的阈值（默认 100）⇒ 顶层仍是 `ready`。
         """
+        _ModelStateFixture.pin(monkeypatch, tmp_path)
+        _pin_settings(monkeypatch)
+        _ModelStateFixture.write(
+            degraded=False,
+            effective_model="BAAI/bge-m3",
+            reason_code="ok",
+            reason="可用内存 6.2GB ≥ 阈值 4.0GB，载入主模型 BAAI/bge-m3",
+            available_memory_gb=6.2,
+        )
         await _seed_chunks(test_db, embedded=0, pending=5)
 
         async with _client() as client:
             resp = await client.get("/ready")
 
         assert resp.status_code == 200, resp.text
-        assert resp.json()["status"] == "ready"
+        assert resp.json()["status"] == "ready", resp.json()["checks_summary"]
         assert resp.json()["index"]["pending_embeddings"] == 5
 
 
@@ -402,7 +439,7 @@ class TestNotReady:
         def _leaky():
             raise RuntimeError(
                 "unable to open database file: "
-                "D:\\engramnote\\backend\\data\\db\\engramnote.db "
+                "<REPO>\\backend\\data\\db\\engramnote.db "
                 "(sqlite3.OperationalError) while executing SELECT count(*)"
             )
 
@@ -579,8 +616,6 @@ class TestReadyContract:
         这条说明留在这里，是为了下一个人不用再踩一遍。
         """
         frontend = Path(__file__).resolve().parent.parent.parent / "frontend" / "src"
-        if not frontend.is_dir():  # pragma: no cover - 前端目录不在时跳过
-            pytest.skip("前端目录不存在")
         offenders = []
         scanned = 0
         for path in frontend.rglob("*.ts*"):
@@ -604,3 +639,540 @@ class TestReadyContract:
         # 与 `test_rate_limit_coverage` 里那条"防检查空转"的守卫同一口径。
         assert scanned > 0, "扫描到 0 个前端源文件 —— 守卫已空转，先检查扫描路径"
         assert not offenders, f"前端调用了 /ready（运维端点）: {offenders}"
+
+
+# ---------------------------------------------------------------------------
+# 2026-11-23（任务 A / B）：`checks` 的三个独立健康项
+#
+# 这三个用例组要证明的不是"字段存在"，而是三件**取舍**真的落进了代码：
+#
+#   1. `embedding_model_degraded` 读的是 **worker 落盘的模型选择记录**，
+#      不是 `/ready` 里现算内存（`/ready` 跑在 API 进程，API 进程从不加载模型）；
+#   2. 降级与缺向量都**只告警、不判 not-ready** —— 200 与 `status=ready` 不变；
+#   3. "测不到"给 `None` + `unknown`，不是 0 / False（与 `queue.depth` 同一条原则）。
+# ---------------------------------------------------------------------------
+
+
+class _ModelStateFixture:
+    """把 `data/state/embedding_model.json` 写进 tmp DATA_DIR 的工具
+
+    为什么不直接 monkeypatch `model_health_snapshot`：那样"落盘 → 跨进程读回"
+    这条链路根本没被测到，而它正是这一步的实现方式（worker 写、API 读）。
+    """
+
+    @staticmethod
+    def pin(monkeypatch, tmp_path: Path) -> Path:
+        import app.config as config_mod
+
+        monkeypatch.setattr(config_mod, "DATA_DIR", tmp_path)
+        return tmp_path
+
+    @staticmethod
+    def write(degraded: bool = True, **overrides) -> Path:
+        import json
+
+        from app.services.embedding_service import MODEL_STATE_SCHEMA, embedding_state_path
+
+        record = {
+            "schema": MODEL_STATE_SCHEMA,
+            "recorded_at": "2026-11-23T10:00:00+08:00",
+            "pid": 4242,
+            "configured_model": "BAAI/bge-m3",
+            "fallback_model": "BAAI/bge-small-zh-v1.5",
+            "effective_model": "BAAI/bge-small-zh-v1.5",
+            "degraded": degraded,
+            "reason_code": "insufficient_memory",
+            "reason": (
+                "可用内存 3.1GB 低于阈值 4.0GB，跳过主模型 BAAI/bge-m3，"
+                "改用降级模型 BAAI/bge-small-zh-v1.5（语义检索退化，其余功能不受影响）"
+            ),
+            "available_memory_gb": 3.1,
+            "min_free_memory_gb": 4.0,
+        }
+        record.update(overrides)
+        path = embedding_state_path()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(record, ensure_ascii=False), encoding="utf-8")
+        return path
+
+
+def _pin_settings(monkeypatch, **overrides):
+    """把 `app.main.get_settings` 换成一个定制 Settings（`/ready` 自己重新取配置）"""
+    import app.main as main_mod
+
+    cfg = Settings(
+        app_env="prod",
+        debug=False,
+        jwt_secret_key="ready-test-key",
+        celery_backend="local",
+        **overrides,
+    )
+    monkeypatch.setattr(main_mod, "get_settings", lambda: cfg)
+    return cfg
+
+
+async def _seed_shadow_orphans(test_db) -> dict:
+    """造影子孤儿三桶 + 一个对照（非影子卡/题）
+
+    返回各 id。三桶的判据见 `main.ShadowOrphanHealth`。
+    """
+    import uuid
+
+    from app.models.knowledge_card import CardType, KnowledgeCard
+    from app.models.note import Note, NoteStatus, SourceType
+    from app.models.quiz_item import DifficultyLevel, QuestionType, QuizItem
+    from app.models.user import User
+
+    uid = str(uuid.uuid4())
+    nid = str(uuid.uuid4())
+    ids: dict = {}
+
+    async with test_db() as db:
+        db.add(
+            User(id=uid, email=f"{uid[:8]}@example.com", username=f"u{uid[:8]}", hashed_password="x", is_active=True)
+        )
+        await db.commit()
+    async with test_db() as db:
+        db.add(Note(id=nid, user_id=uid, title="影子孤儿笔记", source_type=SourceType.pdf, status=NoteStatus.archived))
+        await db.commit()
+
+    async def card(key, *, note_id, is_shadow):
+        cid = str(uuid.uuid4())
+        async with test_db() as db:
+            db.add(
+                KnowledgeCard(
+                    id=cid,
+                    user_id=uid,
+                    note_id=note_id,
+                    card_type=CardType.concept,
+                    title=f"卡 {key}",
+                    content=f"正文 {key}",
+                    is_shadow=is_shadow,
+                )
+            )
+            await db.commit()
+        ids[key] = cid
+        return cid
+
+    async def quiz(key, *, card_id, note_id, is_shadow):
+        qid = str(uuid.uuid4())
+        async with test_db() as db:
+            db.add(
+                QuizItem(
+                    id=qid,
+                    user_id=uid,
+                    card_id=card_id,
+                    note_id=note_id,
+                    question_type=QuestionType.choice,
+                    difficulty=DifficultyLevel.medium,
+                    question=f"题 {key}",
+                    answer="答",
+                    is_shadow=is_shadow,
+                )
+            )
+            await db.commit()
+        ids[key] = qid
+        return qid
+
+    # 桶②：影子卡 note_id IS NULL
+    await card("card_null", note_id=None, is_shadow=True)
+    # 桶①：影子题 note_id IS NULL
+    await quiz("quiz_null", card_id=ids["card_null"], note_id=None, is_shadow=True)
+    # 桶③：有 note_id 的影子卡，名下挂着上面那种题 ⇒ 每轮被跳过
+    blocked = await card("card_blocked", note_id=nid, is_shadow=True)
+    await quiz("quiz_blocked", card_id=blocked, note_id=None, is_shadow=True)
+    # 对照：在飞的影子（题有自己的 note_id）与用户的真题卡
+    flying = await card("card_flying", note_id=nid, is_shadow=True)
+    await quiz("quiz_flying", card_id=flying, note_id=nid, is_shadow=True)
+    real = await card("card_real", note_id=nid, is_shadow=False)
+    await quiz("quiz_real", card_id=real, note_id=nid, is_shadow=False)
+    return ids
+
+
+@pytest.mark.asyncio
+class TestHealthChecks:
+    """`/ready` 的三个独立健康项"""
+
+    async def test_checks_shape_is_stable(self, test_db, tmp_path, monkeypatch):
+        """★ 三项各自独立、各有 status/reason/source，且都不参与状态码"""
+        _ModelStateFixture.pin(monkeypatch, tmp_path)
+        _pin_settings(monkeypatch)
+
+        async with _client() as client:
+            body = (await client.get("/ready")).json()
+
+        checks = body["checks"]
+        assert set(checks) == {
+            "embedding_model_degraded",
+            "chunks_missing_embedding",
+            "shadow_orphans",
+        }, checks
+        for name, item in checks.items():
+            assert item["affects_readiness"] is False, f"{name} 不该参与状态码"
+            assert isinstance(item["status"], str) and item["status"], name
+            assert isinstance(item["reason"], str) and item["reason"], name
+            assert isinstance(item["source"], str) and item["source"], name
+
+    async def test_degraded_model_is_reported_and_still_200(self, test_db, tmp_path, monkeypatch):
+        """★★ 模拟降级 ⇒ `degraded=true`、原因可读、`/ready` **仍 200**
+
+        这是任务 A 的核心取舍：降级时应用照常服务（语义检索退化），
+        所以状态码不翻转；但"为什么降级"必须能直接读出来，而不是只有一行日志。
+
+        撤掉修复（把降级做成 not-ready）这条会红在状态码上；
+        如果只回一个布尔（不读落盘记录），`reason` 会空 —— 也会红。
+
+        ⚠️ 2026-11-25（成本/就绪审计）：**状态码仍 200，但顶层 `status` 不再是
+        `ready`** —— 降级必须有非绿信号，否则"顶层字段"就是个永远绿的装饰。
+        实测证据：真库此刻 `embedding_model.json` 就是 `degraded:true`，
+        而改造前 `/ready` 依旧 200 + `status:"ready"`。
+        """
+        _ModelStateFixture.pin(monkeypatch, tmp_path)
+        _pin_settings(monkeypatch)
+        _ModelStateFixture.write(degraded=True)
+
+        async with _client() as client:
+            resp = await client.get("/ready")
+
+        assert resp.status_code == 200, resp.text
+        body = resp.json()
+        assert body["status"] == "warning", "降级必须让顶层非绿（但仍 200，不是 503）"
+        assert body["checks_warnings"] == 1, body["checks_summary"]
+        assert "embedding_model_degraded=degraded" in body["checks_summary"], body["checks_summary"]
+        item = body["checks"]["embedding_model_degraded"]
+        assert item["degraded"] is True, item
+        assert item["status"] == "degraded", item
+        assert item["reason_code"] == "insufficient_memory", item
+        assert item["effective_model"] == "BAAI/bge-small-zh-v1.5", item
+        assert item["configured_model"] == "BAAI/bge-m3", item
+        # 原因必须能读出"因为可用内存不足"，而不是只有一个布尔
+        assert "可用内存" in item["reason"] and "3.1GB" in item["reason"], item["reason"]
+        assert item["available_memory_gb"] == 3.1 and item["min_free_memory_gb"] == 4.0, item
+        assert item["decided_at"] and item["source"] == "worker_state_file", item
+        # 其余两项不受影响（独立性）
+        assert body["checks"]["chunks_missing_embedding"]["status"] == "ok"
+        assert body["checks"]["shadow_orphans"]["status"] == "ok"
+
+    async def test_healthy_model_is_not_reported_as_degraded(self, test_db, tmp_path, monkeypatch):
+        """反向断言：主模型在位时必须是 `degraded=false` / `status=ok`
+
+        没有这条，把 `degraded` 写成恒 True 也能让上面那条绿 ——
+        而"永远报警的指标"等于没有指标。
+        """
+        _ModelStateFixture.pin(monkeypatch, tmp_path)
+        _pin_settings(monkeypatch)
+        _ModelStateFixture.write(
+            degraded=False,
+            effective_model="BAAI/bge-m3",
+            reason_code="ok",
+            reason="可用内存 6.2GB ≥ 阈值 4.0GB，载入主模型 BAAI/bge-m3",
+            available_memory_gb=6.2,
+        )
+
+        async with _client() as client:
+            body = (await client.get("/ready")).json()
+
+        item = body["checks"]["embedding_model_degraded"]
+        assert item["degraded"] is False, item
+        assert item["status"] == "ok", item
+        assert "主模型" in item["reason"], item["reason"]
+
+    async def test_missing_state_record_is_unknown_not_false(self, test_db, tmp_path, monkeypatch):
+        """★ 没记录 ⇒ `degraded=null` + `unknown`（不是 False）
+
+        `/ready` 跑在 API 进程里，API 进程**从不加载**嵌入模型 ⇒ 它本来就没有
+        "当前模型"这件事。回一个 False 会让"不知道"长得与"没降级"一模一样，
+        而那正是监控最怕的假绿灯。
+        """
+        _ModelStateFixture.pin(monkeypatch, tmp_path)
+        _pin_settings(monkeypatch)
+
+        async with _client() as client:
+            resp = await client.get("/ready")
+
+        assert resp.status_code == 200, resp.text
+        item = resp.json()["checks"]["embedding_model_degraded"]
+        assert item["degraded"] is None, item
+        assert item["status"] == "unknown", item
+        assert item["reason_code"] == "no_record"
+        assert "不知道 ≠ 没降级" in item["reason"], item["reason"]
+
+    async def test_unreadable_state_record_is_unknown(self, test_db, tmp_path, monkeypatch):
+        """读到坏文件 ⇒ `unknown` + `state_unreadable`（不猜、不回落成 ok）"""
+        _ModelStateFixture.pin(monkeypatch, tmp_path)
+        _pin_settings(monkeypatch)
+        path = _ModelStateFixture.write()
+        path.write_text("{ this is not json", encoding="utf-8")
+
+        async with _client() as client:
+            body = (await client.get("/ready")).json()
+
+        item = body["checks"]["embedding_model_degraded"]
+        assert item["status"] == "unknown", item
+        assert item["reason_code"] == "state_unreadable", item
+        # 2026-11-25：`unknown` 也算非绿 —— "测不到 ≠ 没问题"（同 `count=None`）。
+        # 顶层于是是 `warning` 而不是 `ready`，但状态码仍是 200。
+        assert body["status"] == "warning", body["checks_summary"]
+
+    async def test_missing_embedding_count_matches_rows(self, test_db, tmp_path, monkeypatch):
+        """★ 缺向量计数：3 条有向量 + 2 条没有 ⇒ 报 2（不是 5，也不是 chunk 总数）"""
+        _ModelStateFixture.pin(monkeypatch, tmp_path)
+        _pin_settings(monkeypatch)
+        from app.config import get_settings
+
+        await _seed_chunks(test_db, embedded=3, pending=2, model=get_settings().embedding_model, dim=1024)
+
+        async with _client() as client:
+            body = (await client.get("/ready")).json()
+
+        item = body["checks"]["chunks_missing_embedding"]
+        assert item["count"] == 2, item
+        assert item["status"] == "ok", item
+        assert item["threshold"] == 100, item
+
+    async def test_missing_embedding_over_threshold_is_backlog_but_still_200(self, test_db, tmp_path, monkeypatch):
+        """★★ 超过阈值 ⇒ `status=backlog` + 可读原因，但**仍 200**
+
+        阈值语义：补嵌入每 30 分钟一轮、单轮上限 100 条 ⇒ 一轮产能之内的缺口是
+        正常滞后；超过它才说明补不上。这里把阈值压到 1 让 2 条缺口触发。
+        """
+        _ModelStateFixture.pin(monkeypatch, tmp_path)
+        _pin_settings(monkeypatch, ready_missing_embedding_warn_threshold=1)
+        from app.config import get_settings
+
+        await _seed_chunks(test_db, embedded=0, pending=2, model=get_settings().embedding_model, dim=1024)
+
+        async with _client() as client:
+            resp = await client.get("/ready")
+
+        assert resp.status_code == 200, resp.text
+        body = resp.json()
+        # 2026-11-25：backlog 也必须让顶层非绿（仍 200）—— 这正是审计实测
+        # "三态全部 ready" 的那一格。
+        assert body["status"] == "warning", body["checks_summary"]
+        item = body["checks"]["chunks_missing_embedding"]
+        assert item["status"] == "backlog", item
+        assert item["count"] == 2 and item["threshold"] == 1, item
+        assert "超过一轮产能" in item["reason"], item["reason"]
+        assert "chunks_missing_embedding=backlog" in body["checks_summary"], body["checks_summary"]
+
+    async def test_backlog_is_a_warning_not_a_failure(self, test_db, tmp_path, monkeypatch):
+        """★★ 审计的**三态复现**：`chunks_missing_embedding = 0 / 100 / 471`
+
+        改造前的实测结论是：三态**全部** `HTTP 200 + status:"ready"` ——
+        `checks.chunks_missing_embedding.status` 从 `ok` 变成 `backlog` 也没人看，
+        因为顶层 `status` 只由 `db_ok` 决定。一个永远绿的顶层字段等于没有顶层字段。
+
+        现在：
+        | 缺向量 | `checks.status` | 顶层 | 状态码 |
+        |---|---|---|---|
+        | 0 | ok | `ready` | 200 |
+        | 100（= 阈值，一轮产能之内） | ok | `ready` | 200 |
+        | 471（> 阈值，补不上） | backlog | **`warning`** | **200** |
+
+        最后一行是本条的核心：非绿信号必须出现在**顶层**，但**不许**变成 503
+        （退化 ≠ 坏；503 会让低内存机器被负载均衡摘掉）。
+        """
+        from app.config import get_settings
+
+        _ModelStateFixture.pin(monkeypatch, tmp_path)
+        _pin_settings(monkeypatch)  # 阈值用默认 100
+        # 模型记录钉成"未降级"：否则它会贡献第 2 个告警，掩盖本用例要看的那个
+        _ModelStateFixture.write(
+            degraded=False,
+            effective_model="BAAI/bge-m3",
+            reason_code="ok",
+            reason="可用内存 6.2GB ≥ 阈值 4.0GB，载入主模型 BAAI/bge-m3",
+            available_memory_gb=6.2,
+        )
+        model = get_settings().embedding_model
+
+        async def _get():
+            async with _client() as client:
+                resp = await client.get("/ready")
+            return resp
+
+        # ① 0 条：全绿
+        resp = await _get()
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["checks"]["chunks_missing_embedding"]["count"] == 0
+        assert resp.json()["status"] == "ready", resp.json()["checks_summary"]
+        assert resp.json()["checks_warnings"] == 0
+
+        # ② 100 条：正好等于阈值（一轮产能之内），仍是 ok
+        await _seed_chunks(test_db, embedded=0, pending=100, model=model, dim=1024)
+        resp = await _get()
+        assert resp.status_code == 200, resp.text
+        body = resp.json()
+        assert body["checks"]["chunks_missing_embedding"]["count"] == 100
+        assert body["checks"]["chunks_missing_embedding"]["status"] == "ok"
+        assert body["status"] == "ready", body["checks_summary"]
+        # 但不是"一条都没缺"：摘要里必须如实写出这个缺口（阈值只决定"要不要报警"）
+        assert "缺向量 100 条" in body["checks_summary"], body["checks_summary"]
+
+        # ③ 471 条：超过阈值 ⇒ backlog ⇒ **顶层非绿**，但**仍 200**
+        await _seed_chunks(test_db, embedded=0, pending=371, model=model, dim=1024)
+        resp = await _get()
+        assert resp.status_code == 200, "退化不许变成 503（摘流量的代价远大于检索变差）"
+        body = resp.json()
+        assert body["checks"]["chunks_missing_embedding"]["count"] == 471
+        assert body["checks"]["chunks_missing_embedding"]["status"] == "backlog"
+        assert body["status"] == "warning", "471 条缺向量却报 ready ⇒ 审计里那三态没修"
+        assert body["checks_warnings"] == 1
+        assert "chunks_missing_embedding=backlog" in body["checks_summary"]
+
+    async def test_shadow_orphans_are_reported_separately(self, test_db, tmp_path, monkeypatch):
+        """★★ 影子孤儿三桶：题 1 / 卡 1 / 被永久挡住的卡 1，且不翻转状态码
+
+        "被永久挡住的卡"是这张卡的**唯一可见面**：它有 note_id，但
+        `cleanup_shadow_cards` 每轮都把它跳过（挡它的是一道 note_id 为 NULL 的题）。
+        """
+        _ModelStateFixture.pin(monkeypatch, tmp_path)
+        _pin_settings(monkeypatch)
+        await _seed_shadow_orphans(test_db)
+
+        async with _client() as client:
+            resp = await client.get("/ready")
+
+        assert resp.status_code == 200, resp.text
+        item = resp.json()["checks"]["shadow_orphans"]
+        # 夹具：两道 note_id 为 NULL 的影子题（一道挂在无归属卡上、一道挂在"被挡住"的卡上）
+        # + 一张 note_id 为 NULL 的影子卡 + 一张有 note_id 但被挡住 的影子卡
+        assert item["quizzes_without_note"] == 2, item
+        assert item["cards_without_note"] == 1, item
+        assert item["blocked_shadow_cards"] == 1, item
+        # total = 题 + 卡（可按 note_id 清理的行数）；被挡住的卡单独一列，不并进来
+        assert item["total"] == 3, item
+        assert item["status"] == "orphaned", item
+        assert "cleanup_shadow_orphans.py" in item["reason"], item["reason"]
+
+    async def test_database_outage_makes_db_backed_checks_unknown(self, test_db, tmp_path, monkeypatch):
+        """库挂了：两项依赖库的健康项报 `unknown`，**不是 0**
+
+        模型降级那一项**不依赖库**（记录在磁盘上），所以它照常给结论 ——
+        "库挂了的时候更该知道 worker 是不是降级了"。
+        """
+        import app.main as main_mod
+
+        _ModelStateFixture.pin(monkeypatch, tmp_path)
+        _pin_settings(monkeypatch)
+        _ModelStateFixture.write(degraded=True)
+        monkeypatch.setattr(main_mod, "get_session_factory", _unreachable_session_factory)
+
+        async with _client() as client:
+            resp = await client.get("/ready")
+
+        assert resp.status_code == 503, resp.text
+        body = resp.json()
+        assert body["checks"]["chunks_missing_embedding"]["count"] is None
+        assert body["checks"]["chunks_missing_embedding"]["status"] == "unknown"
+        assert body["checks"]["chunks_missing_embedding"]["source"] == "database_unavailable"
+        assert body["checks"]["shadow_orphans"]["status"] == "unknown"
+        assert body["checks"]["shadow_orphans"]["total"] is None
+        assert body["checks"]["embedding_model_degraded"]["degraded"] is True
+
+
+class TestEmbeddingModelStateChannel:
+    """worker → 磁盘 → `/ready` 那条链路本身（任务 A 的实现方式）
+
+    上面那组用例是"手工写一份状态文件、看 `/ready` 怎么读"；这一组补的是**写侧**：
+    `record_model_selection` 真的会落盘、`read_model_selection` 真的读得回来、
+    写不进去时**不抛异常**（观测失败不该让编码失败）。
+    """
+
+    def test_record_and_read_round_trip(self, tmp_path, monkeypatch):
+        """★ 落盘 → 读回 → 快照：降级与原因都能跨进程传递"""
+        from app.services import embedding_service as es
+
+        _ModelStateFixture.pin(monkeypatch, tmp_path)
+        written = es.record_model_selection(
+            effective_model="BAAI/bge-small-zh-v1.5",
+            reason_code="insufficient_memory",
+            reason="可用内存 3.1GB 低于阈值 4.0GB，改用降级模型 BAAI/bge-small-zh-v1.5",
+            available_memory_gb=3.1,
+        )
+        assert written is not None, "写盘失败（/ready 会因此永远 unknown）"
+        assert es.embedding_state_path().is_file()
+
+        record, source = es.read_model_selection()
+        assert source == "worker_state_file"
+        assert record["degraded"] is True
+        assert record["schema"] == es.MODEL_STATE_SCHEMA
+        assert record["pid"] > 0
+
+        snap = es.model_health_snapshot()
+        assert snap["status"] == "degraded" and snap["degraded"] is True
+        assert snap["reason_code"] == "insufficient_memory"
+        assert snap["available_memory_gb"] == 3.1
+        assert "低于阈值" in snap["reason"]
+
+    def test_primary_model_in_place_is_ok(self, tmp_path, monkeypatch):
+        """反向：载入的就是配置模型 ⇒ `degraded=false` / `status=ok`"""
+        from app.config import get_settings
+        from app.services import embedding_service as es
+
+        _ModelStateFixture.pin(monkeypatch, tmp_path)
+        es.record_model_selection(
+            effective_model=get_settings().embedding_model,
+            reason_code="ok",
+            reason="载入主模型",
+            available_memory_gb=6.2,
+        )
+        snap = es.model_health_snapshot()
+        assert snap["degraded"] is False and snap["status"] == "ok"
+
+    def test_total_load_failure_is_failed_not_degraded(self, tmp_path, monkeypatch):
+        """一个模型都没载入 ⇒ `status=failed`、`degraded=None`
+
+        不能报 `degraded=False`：那是"一切正常"的形状，而这时连向量都算不出来。
+        """
+        from app.services import embedding_service as es
+
+        _ModelStateFixture.pin(monkeypatch, tmp_path)
+        es.record_model_selection(
+            effective_model=None,
+            reason_code="load_failed",
+            reason="主模型与降级模型都没能载入",
+        )
+        snap = es.model_health_snapshot()
+        assert snap["status"] == "failed", snap
+        assert snap["degraded"] is None, snap
+
+    def test_write_failure_does_not_raise(self, tmp_path, monkeypatch):
+        """★ 写不进状态文件时**不抛异常**（观测路径不能变成故障源）
+
+        `/ready` 那边会如实报 `unknown` —— "测不到"仍然是被表达出来的状态。
+        """
+        from app.services import embedding_service as es
+
+        _ModelStateFixture.pin(monkeypatch, tmp_path)
+        # 把落盘路径指到一个**目录**上：mkdir 成功、写文件必失败
+        blocked = tmp_path / "state" / "embedding_model.json"
+        blocked.mkdir(parents=True)
+        monkeypatch.setattr(es, "embedding_state_path", lambda: blocked)
+
+        assert es.record_model_selection(effective_model="BAAI/bge-m3", reason_code="ok", reason="x") is None
+        record, source = es.read_model_selection()
+        assert record is None and source == "state_unreadable"
+
+    def test_selection_recorder_treats_unloaded_model_as_failed(self, tmp_path, monkeypatch):
+        """★ 加载彻底失败时，落盘记录必须是 `failed` 而**不是** `degraded=false`
+
+        这条盯的是一个很容易写错的地方：`EmbeddingService.__init__` 会把
+        `_model_name` 先填成**配置值**（"期望加载的名字"）。若用 `_model_name`
+        判"载入了没有"，一次彻底的加载失败会被记成 `degraded=False` —— 也就是
+        "一切正常"，而真相是一个模型都没有。
+        """
+        from app.services import embedding_service as es
+
+        _ModelStateFixture.pin(monkeypatch, tmp_path)
+        service = es.EmbeddingService()
+        assert service._model is None, "本用例假设还没加载过模型"
+        service._model_name = es.settings.embedding_model  # __init__ 的默认形态
+
+        service._record_selection_state()
+
+        snap = es.model_health_snapshot()
+        assert snap["status"] == "failed", snap
+        assert snap["degraded"] is None, snap
+        assert snap["reason_code"] == "load_failed", snap

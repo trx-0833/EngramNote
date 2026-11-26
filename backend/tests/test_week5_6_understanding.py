@@ -64,9 +64,18 @@ class TestKnowledgeCardModel:
         # 检查字段存在性
         mapper = KnowledgeCard.__table__.columns
         required_fields = [
-            "id", "user_id", "note_id", "card_type", "title",
-            "content", "summary", "chapter_title", "source_text", "metadata",
-            "created_at", "updated_at",
+            "id",
+            "user_id",
+            "note_id",
+            "card_type",
+            "title",
+            "content",
+            "summary",
+            "chapter_title",
+            "source_text",
+            "metadata",
+            "created_at",
+            "updated_at",
         ]
         for field in required_fields:
             # metadata_ 在数据库中映射为 metadata
@@ -117,9 +126,19 @@ class TestQuizItemModel:
 
         mapper = QuizItem.__table__.columns
         required_fields = [
-            "id", "user_id", "card_id", "note_id", "question_type",
-            "difficulty", "question", "answer", "options", "explanation",
-            "metadata", "created_at", "updated_at",
+            "id",
+            "user_id",
+            "card_id",
+            "note_id",
+            "question_type",
+            "difficulty",
+            "question",
+            "answer",
+            "options",
+            "explanation",
+            "metadata",
+            "created_at",
+            "updated_at",
         ]
         for field in required_fields:
             assert field in mapper, f"QuizItem 缺少字段: {field}"
@@ -165,26 +184,31 @@ class TestModelsRegistered:
     def test_knowledge_card_importable(self):
         """KnowledgeCard 应能从 models 包导入"""
         from app.models import KnowledgeCard
+
         assert KnowledgeCard is not None
 
     def test_quiz_item_importable(self):
         """QuizItem 应能从 models 包导入"""
         from app.models import QuizItem
+
         assert QuizItem is not None
 
     def test_card_type_importable(self):
         """CardType 应能从 models 包导入"""
         from app.models import CardType
+
         assert CardType is not None
 
     def test_question_type_importable(self):
         """QuestionType 应能从 models 包导入"""
         from app.models import QuestionType
+
         assert QuestionType is not None
 
     def test_difficulty_level_importable(self):
         """DifficultyLevel 应能从 models 包导入"""
         from app.models import DifficultyLevel
+
         assert DifficultyLevel is not None
 
 
@@ -202,9 +226,18 @@ class TestKnowledgeSchemas:
 
         fields = KnowledgeCardResponse.model_fields
         expected = [
-            "id", "user_id", "note_id", "card_type", "title", "content",
-            "summary", "chapter_title", "source_text", "metadata_",
-            "created_at", "updated_at",
+            "id",
+            "user_id",
+            "note_id",
+            "card_type",
+            "title",
+            "content",
+            "summary",
+            "chapter_title",
+            "source_text",
+            "metadata_",
+            "created_at",
+            "updated_at",
         ]
         for field in expected:
             assert field in fields, f"KnowledgeCardResponse 缺少字段: {field}"
@@ -215,9 +248,19 @@ class TestKnowledgeSchemas:
 
         fields = QuizItemResponse.model_fields
         expected = [
-            "id", "user_id", "card_id", "note_id", "question_type",
-            "difficulty", "question", "answer", "options", "explanation",
-            "metadata_", "created_at", "updated_at",
+            "id",
+            "user_id",
+            "card_id",
+            "note_id",
+            "question_type",
+            "difficulty",
+            "question",
+            "answer",
+            "options",
+            "explanation",
+            "metadata_",
+            "created_at",
+            "updated_at",
         ]
         for field in expected:
             assert field in fields, f"QuizItemResponse 缺少字段: {field}"
@@ -305,9 +348,7 @@ class TestConfigGLMAndLLMSelection:
         from app.config import Settings
 
         s = Settings()
-        assert s.glm_model == s.glm_model.lower(), (
-            f"glm_model 必须全小写（智谱 API 要求），实际为 '{s.glm_model}'"
-        )
+        assert s.glm_model == s.glm_model.lower(), f"glm_model 必须全小写（智谱 API 要求），实际为 '{s.glm_model}'"
         assert s.glm_model.strip() == s.glm_model, "glm_model 不应含首尾空白"
 
     def test_glm_base_url_default(self):
@@ -337,10 +378,15 @@ class TestConfigGLMAndLLMSelection:
         """debug=True 时 get_llm_config 应返回 GLM 配置"""
         from app.config import Settings
 
-        s = Settings(debug=True, glm_api_key="test-key", glm_model="glm-4.7-flash",
-                     glm_base_url="https://open.bigmodel.cn/api/paas/v4",
-                     deepseek_api_key="ds-key", deepseek_model="deepseek-v4-flash",
-                     deepseek_base_url="https://api.deepseek.com")
+        s = Settings(
+            debug=True,
+            glm_api_key="test-key",
+            glm_model="glm-4.7-flash",
+            glm_base_url="https://open.bigmodel.cn/api/paas/v4",
+            deepseek_api_key="ds-key",
+            deepseek_model="deepseek-v4-flash",
+            deepseek_base_url="https://api.deepseek.com",
+        )
         config = s.get_llm_config()
         assert config["provider"] == "glm"
         assert config["api_key"] == "test-key"
@@ -350,10 +396,15 @@ class TestConfigGLMAndLLMSelection:
         """debug=False 时 get_llm_config 应返回 DeepSeek 配置"""
         from app.config import Settings
 
-        s = Settings(debug=False, glm_api_key="glm-key", glm_model="glm-4.7-flash",
-                     glm_base_url="https://open.bigmodel.cn/api/paas/v4",
-                     deepseek_api_key="ds-key", deepseek_model="deepseek-v4-flash",
-                     deepseek_base_url="https://api.deepseek.com")
+        s = Settings(
+            debug=False,
+            glm_api_key="glm-key",
+            glm_model="glm-4.7-flash",
+            glm_base_url="https://open.bigmodel.cn/api/paas/v4",
+            deepseek_api_key="ds-key",
+            deepseek_model="deepseek-v4-flash",
+            deepseek_base_url="https://api.deepseek.com",
+        )
         config = s.get_llm_config()
         assert config["provider"] == "deepseek"
         assert config["api_key"] == "ds-key"
@@ -382,17 +433,12 @@ class TestEnvGLMModelCase:
     def test_env_glm_model_is_lowercase(self):
         """.env 中 GLM_MODEL 必须全小写（智谱 API 要求），型号不限"""
         env_path = BACKEND_DIR / ".env"
-        if not env_path.exists():
-            pytest.skip(".env 文件不存在")
-
         content = env_path.read_text(encoding="utf-8")
         for line in content.splitlines():
             line = line.strip()
             if line.startswith("GLM_MODEL="):
                 value = line.split("=", 1)[1].strip()
-                assert value == value.lower(), (
-                    f".env 中 GLM_MODEL 必须全小写（智谱 API 要求），实际为 '{value}'"
-                )
+                assert value == value.lower(), f".env 中 GLM_MODEL 必须全小写（智谱 API 要求），实际为 '{value}'"
                 assert value, ".env 中 GLM_MODEL 不应为空"
                 return
 
@@ -496,9 +542,7 @@ class TestLLMService:
             mock_response = MagicMock()
             mock_response.status_code = 200
             mock_response.raise_for_status = MagicMock()
-            mock_response.json.return_value = {
-                "choices": [{"message": {"content": "测试回复"}}]
-            }
+            mock_response.json.return_value = {"choices": [{"message": {"content": "测试回复"}}]}
 
             with patch("httpx.AsyncClient") as mock_client_cls:
                 mock_client = AsyncMock()
@@ -537,9 +581,7 @@ class TestLLMService:
                 mock_resp = MagicMock()
                 mock_resp.status_code = 200
                 mock_resp.raise_for_status = MagicMock()
-                mock_resp.json.return_value = {
-                    "choices": [{"message": {"content": "重试成功"}}]
-                }
+                mock_resp.json.return_value = {"choices": [{"message": {"content": "重试成功"}}]}
                 return mock_resp
 
             with patch("httpx.AsyncClient") as mock_client_cls:
@@ -742,6 +784,7 @@ class TestUnderstandingAPI:
     def test_understanding_api_router_exists(self):
         """understanding.py 应导出 router"""
         from app.api.understanding import router
+
         assert router is not None
 
     def test_understanding_api_registered_in_router(self):
@@ -774,23 +817,23 @@ class TestUnderstandingAPI:
         assert "/cards" in source, "缺少知识卡片端点"
 
     def test_understanding_api_has_ask_endpoint(self):
-        """API 应包含问答端点"""
-        understanding_py_path = BACKEND_DIR / "app" / "api" / "understanding.py"
-        source = understanding_py_path.read_text(encoding="utf-8")
+        """API 应包含问答端点（C3 拆分后位于 qa_stream.py）"""
+        qa_stream_py_path = BACKEND_DIR / "app" / "api" / "qa_stream.py"
+        source = qa_stream_py_path.read_text(encoding="utf-8")
 
         assert "/ask" in source, "缺少问答端点"
 
     def test_understanding_api_has_generate_questions_endpoint(self):
-        """API 应包含题目生成端点"""
-        understanding_py_path = BACKEND_DIR / "app" / "api" / "understanding.py"
-        source = understanding_py_path.read_text(encoding="utf-8")
+        """API 应包含题目生成端点（C3 拆分后位于 cards.py）"""
+        cards_py_path = BACKEND_DIR / "app" / "api" / "cards.py"
+        source = cards_py_path.read_text(encoding="utf-8")
 
         assert "generate-questions" in source, "缺少题目生成端点"
 
     def test_understanding_api_has_questions_endpoint(self):
-        """API 应包含题目列表端点"""
-        understanding_py_path = BACKEND_DIR / "app" / "api" / "understanding.py"
-        source = understanding_py_path.read_text(encoding="utf-8")
+        """API 应包含题目列表端点（C3 拆分后位于 cards.py）"""
+        cards_py_path = BACKEND_DIR / "app" / "api" / "cards.py"
+        source = cards_py_path.read_text(encoding="utf-8")
 
         assert "/questions" in source, "缺少题目列表端点"
 
@@ -808,9 +851,7 @@ class TestCeleryTaskRegistration:
         celery_app_path = BACKEND_DIR / "app" / "tasks" / "celery_app.py"
         source = celery_app_path.read_text(encoding="utf-8")
 
-        assert "app.tasks.understand_tasks" in source, (
-            "celery_app.py 的 include 中未包含 app.tasks.understand_tasks"
-        )
+        assert "app.tasks.understand_tasks" in source, "celery_app.py 的 include 中未包含 app.tasks.understand_tasks"
 
     def test_understand_document_task_exists(self):
         """understand_document_task 应存在于 understand_tasks.py"""
@@ -847,9 +888,7 @@ class TestCeleryTaskRegistration:
         understand_tasks_path = BACKEND_DIR / "app" / "tasks" / "understand_tasks.py"
         source = understand_tasks_path.read_text(encoding="utf-8")
 
-        assert "NoteStatus.learning_failed" in source, (
-            "理解任务失败时未更新状态为 learning_failed"
-        )
+        assert "NoteStatus.learning_failed" in source, "理解任务失败时未更新状态为 learning_failed"
 
 
 # ===========================================================================
@@ -870,8 +909,6 @@ class TestFrontendAPIClient:
     @staticmethod
     def _api_source() -> str:
         api_dir = FRONTEND_DIR / "src" / "api"
-        if not api_dir.exists():
-            pytest.skip("前端 src/api 不存在")
         parts = [f.read_text(encoding="utf-8") for f in sorted(api_dir.rglob("*.ts"))]
         return "\n".join(parts)
 
@@ -931,9 +968,7 @@ def _note_detail_sources() -> dict[str, str]:
             continue
         for path in sorted(extra_dir.rglob("*")):
             if path.is_file() and path.suffix in {".ts", ".tsx"}:
-                sources[path.relative_to(FRONTEND_DIR / "src").as_posix()] = (
-                    path.read_text(encoding="utf-8")
-                )
+                sources[path.relative_to(FRONTEND_DIR / "src").as_posix()] = path.read_text(encoding="utf-8")
     return sources
 
 
@@ -943,92 +978,60 @@ class TestFrontendRoutesAndNav:
     def test_cards_route_in_app(self):
         """App.tsx 应包含 /cards 路由"""
         app_tsx_path = FRONTEND_DIR / "src" / "App.tsx"
-        if not app_tsx_path.exists():
-            pytest.skip("前端 App.tsx 不存在")
-
         source = app_tsx_path.read_text(encoding="utf-8")
         assert 'path="/cards"' in source, "App.tsx 中未包含 /cards 路由"
 
     def test_card_detail_route_in_app(self):
         """App.tsx 应包含 /cards/:cardId 路由"""
         app_tsx_path = FRONTEND_DIR / "src" / "App.tsx"
-        if not app_tsx_path.exists():
-            pytest.skip("前端 App.tsx 不存在")
-
         source = app_tsx_path.read_text(encoding="utf-8")
         assert "/cards/:cardId" in source, "App.tsx 中未包含 /cards/:cardId 路由"
 
     def test_qa_route_in_app(self):
         """App.tsx 应包含 /qa 路由"""
         app_tsx_path = FRONTEND_DIR / "src" / "App.tsx"
-        if not app_tsx_path.exists():
-            pytest.skip("前端 App.tsx 不存在")
-
         source = app_tsx_path.read_text(encoding="utf-8")
         assert 'path="/qa"' in source, "App.tsx 中未包含 /qa 路由"
 
     def test_knowledge_cards_page_imported(self):
         """App.tsx 应导入 KnowledgeCards 页面"""
         app_tsx_path = FRONTEND_DIR / "src" / "App.tsx"
-        if not app_tsx_path.exists():
-            pytest.skip("前端 App.tsx 不存在")
-
         source = app_tsx_path.read_text(encoding="utf-8")
         assert "KnowledgeCards" in source, "App.tsx 中未导入 KnowledgeCards"
 
     def test_qa_page_imported(self):
         """App.tsx 应导入 QA 页面"""
         app_tsx_path = FRONTEND_DIR / "src" / "App.tsx"
-        if not app_tsx_path.exists():
-            pytest.skip("前端 App.tsx 不存在")
-
         source = app_tsx_path.read_text(encoding="utf-8")
         assert "QA" in source, "App.tsx 中未导入 QA"
 
     def test_navbar_has_knowledge_link(self):
-        """导航栏应包含知识库链接"""
-        navbar_path = FRONTEND_DIR / "src" / "components" / "Navbar.tsx"
-        if not navbar_path.exists():
-            pytest.skip("前端 Navbar.tsx 不存在")
-
-        source = navbar_path.read_text(encoding="utf-8")
-        assert "知识库" in source, "Navbar.tsx 中未包含知识库链接"
-        assert "/cards" in source, "Navbar.tsx 中未包含 /cards 路径"
+        """导航栏应包含知识库链接（2026-11-20 C20：Navbar.tsx → Sidebar.tsx，断言改 i18n 键）"""
+        sidebar_path = FRONTEND_DIR / "src" / "components" / "Sidebar.tsx"
+        source = sidebar_path.read_text(encoding="utf-8")
+        # i18n 阶段 1 后文案不再硬编码在组件里——改查路由与 i18n 键
+        assert "/cards" in source, "Sidebar.tsx 中未包含 /cards 路径"
+        assert "nav.cards" in source, "Sidebar.tsx 中未包含 nav.cards 键"
 
     def test_navbar_has_qa_link(self):
-        """导航栏应包含问答链接"""
-        navbar_path = FRONTEND_DIR / "src" / "components" / "Navbar.tsx"
-        if not navbar_path.exists():
-            pytest.skip("前端 Navbar.tsx 不存在")
-
-        source = navbar_path.read_text(encoding="utf-8")
-        assert "问答" in source, "Navbar.tsx 中未包含问答链接"
-        assert "/qa" in source, "Navbar.tsx 中未包含 /qa 路径"
+        """导航栏应包含问答链接（2026-11-20 C20：同上）"""
+        sidebar_path = FRONTEND_DIR / "src" / "components" / "Sidebar.tsx"
+        source = sidebar_path.read_text(encoding="utf-8")
+        assert "/qa" in source, "Sidebar.tsx 中未包含 /qa 路径"
+        assert "nav.qa" in source, "Sidebar.tsx 中未包含 nav.qa 键"
 
     def test_note_detail_has_start_learning(self):
         """NoteDetail 页面应包含开始学习功能（页面级，不绑定具体文件名）"""
         sources = _note_detail_sources()
-        if not sources:
-            pytest.skip("前端 NoteDetail 页面不存在")
-
         joined = "\n".join(sources.values())
-        assert "startUnderstanding" in joined, (
-            f"NoteDetail 页面未导入 startUnderstanding（已查 {sorted(sources)}）"
-        )
-        assert "开始学习" in joined, (
-            f"NoteDetail 页面未包含开始学习按钮（已查 {sorted(sources)}）"
-        )
+        assert "startUnderstanding" in joined, f"NoteDetail 页面未导入 startUnderstanding（已查 {sorted(sources)}）"
+        assert "开始学习" in joined, f"NoteDetail 页面未包含开始学习按钮（已查 {sorted(sources)}）"
 
     def test_note_detail_has_learning_failed_status(self):
         """NoteDetail 页面应包含 learning_failed 状态标签"""
         sources = _note_detail_sources()
-        if not sources:
-            pytest.skip("前端 NoteDetail 页面不存在")
-
         joined = "\n".join(sources.values())
-        assert "learning_failed" in joined, (
-            f"NoteDetail 页面未包含 learning_failed 状态（已查 {sorted(sources)}）"
-        )
+        assert "learning_failed" in joined, f"NoteDetail 页面未包含 learning_failed 状态（已查 {sorted(sources)}）"
 
     def test_note_detail_source_collection_is_not_vacuous(self):
         """★ 防"静默失效"：页面源码必须真的被收集到
@@ -1069,6 +1072,7 @@ class TestRAGService:
     def test_rag_service_class_exists(self):
         """RAGService 类应存在"""
         from app.services.rag_service import RAGService
+
         assert RAGService is not None
 
     def test_rag_service_has_answer_question_method(self):
@@ -1085,9 +1089,7 @@ class TestRAGService:
         import asyncio
 
         service = RAGService()
-        assert asyncio.iscoroutinefunction(service.answer_question), (
-            "answer_question 应为异步方法（async def）"
-        )
+        assert asyncio.iscoroutinefunction(service.answer_question), "answer_question 应为异步方法（async def）"
 
 
 # ===========================================================================
@@ -1108,9 +1110,7 @@ class TestAPIEndpointAccessibility:
         async with AsyncClient(transport=transport, base_url="http://test") as client:
             # 未认证访问应返回 401
             response = await client.post("/api/understanding/fake-id/start")
-            assert response.status_code == 401, (
-                f"未认证访问理解管道应返回 401，实际返回 {response.status_code}"
-            )
+            assert response.status_code == 401, f"未认证访问理解管道应返回 401，实际返回 {response.status_code}"
 
     @pytest.mark.asyncio
     async def test_ask_endpoint_requires_auth(self):
@@ -1124,9 +1124,7 @@ class TestAPIEndpointAccessibility:
                 "/api/understanding/ask",
                 json={"question": "测试问题"},
             )
-            assert response.status_code == 401, (
-                f"未认证访问问答端点应返回 401，实际返回 {response.status_code}"
-            )
+            assert response.status_code == 401, f"未认证访问问答端点应返回 401，实际返回 {response.status_code}"
 
     @pytest.mark.asyncio
     async def test_cards_endpoint_requires_auth(self):
@@ -1137,9 +1135,7 @@ class TestAPIEndpointAccessibility:
         transport = ASGITransport(app=app)
         async with AsyncClient(transport=transport, base_url="http://test") as client:
             response = await client.get("/api/understanding/cards")
-            assert response.status_code == 401, (
-                f"未认证访问知识卡片端点应返回 401，实际返回 {response.status_code}"
-            )
+            assert response.status_code == 401, f"未认证访问知识卡片端点应返回 401，实际返回 {response.status_code}"
 
     @pytest.mark.asyncio
     async def test_questions_endpoint_requires_auth(self):
@@ -1150,6 +1146,4 @@ class TestAPIEndpointAccessibility:
         transport = ASGITransport(app=app)
         async with AsyncClient(transport=transport, base_url="http://test") as client:
             response = await client.get("/api/understanding/questions")
-            assert response.status_code == 401, (
-                f"未认证访问题目端点应返回 401，实际返回 {response.status_code}"
-            )
+            assert response.status_code == 401, f"未认证访问题目端点应返回 401，实际返回 {response.status_code}"

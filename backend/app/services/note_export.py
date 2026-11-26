@@ -87,8 +87,8 @@ def sanitize_filename(title: str, fallback_id: str = "") -> str:
         安全的文件名主干，**保证非空**、不含非法字符、不以点或空格结尾
 
     Examples:
-        >>> sanitize_filename("拉哇水电站运行规程学习")
-        '拉哇水电站运行规程学习'
+        >>> sanitize_filename("示例水电站运行规程学习")
+        '示例水电站运行规程学习'
         >>> sanitize_filename('a/b:c*d?')
         'a_b_c_d_'
         >>> sanitize_filename("   ")
@@ -125,14 +125,14 @@ def build_content_disposition(filename_stem: str, extension: str = ".md") -> str
     ## 为什么要写两种 `filename`
 
     HTTP 头的值是 **latin-1** 的（RFC 7230），而中文标题**不是** ——
-    直接写 `filename="拉哇水电站…"` 会让 Starlette 在编码响应头时抛
+    直接写 `filename="示例水电站…"` 会让 Starlette 在编码响应头时抛
     `UnicodeEncodeError`，或者在更宽松的实现里变成乱码。
 
     所以按 RFC 6266 / RFC 5987 写**两份**：
 
     - `filename="…"` —— 纯 ASCII 回退，给不认 `filename*` 的老客户端。
       非 ASCII 字符在这里被替换成 `_`（**不是**删除，否则
-      `"拉哇水电站"` 会变成一个空串，回退名反而不可用）。
+      `"示例水电站"` 会变成一个空串，回退名反而不可用）。
     - `filename*=UTF-8''<percent-encoded>` —— 现代浏览器优先用它，
       中文标题原样还原。
 
@@ -157,9 +157,7 @@ def build_content_disposition(filename_stem: str, extension: str = ".md") -> str
     filename = f"{filename_stem}{ext}"
     # ASCII 回退：非 ASCII 一律换成 `_`，并顺带处理掉引号与反斜杠
     # （它们是 filename 参数里的转义字符，留着会破坏头的结构）
-    ascii_fallback = "".join(
-        ch if (ch.isascii() and ch not in '"\\') else "_" for ch in filename
-    )
+    ascii_fallback = "".join(ch if (ch.isascii() and ch not in '"\\') else "_" for ch in filename)
     # RFC 5987 的 attr-char：这里取 `quote` 默认的安全集（字母数字 + `_.-~`），
     # 其余全部百分号编码。空格会被编码成 %20（对 `filename*` 是正确的）。
     encoded = quote(filename, safe="")
@@ -273,6 +271,7 @@ def build_export_text(front_matter: str, content: str) -> str:
 # ===========================================================================
 # 批量导出（B4）：ZIP 的目录页与文件名
 # ===========================================================================
+
 
 def build_zip_index(entries: List[Dict[str, str]], *, variant: str) -> str:
     """生成批量导出的 `index.md`（目录页）

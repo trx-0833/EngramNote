@@ -1,0 +1,229 @@
+# 抽卡（understanding_session）用例集 —— 8 条
+#
+# 输入：真库章节原文（`samples/notes.json`）；基线：真库 `knowledge_cards` 行
+# （`provenance: db:knowledge_cards`，v1 提示词的真实产出，零成本还原）。
+#
+# ## `baseline_version`（数据，不是注释）
+#
+# 全部是 `"1"`：`samples.py:_dump_cards` 就是按 `knowledge_cards.prompt_version = '1'`
+# 筛选导出的。B4 会把 `understanding_session` 升到 `"2"`（卡片带 5 个自检布尔）——
+# 那时**旧基线仍是 v1 的产物**，这个字段就是唯一能读出这件事的地方
+# （报告首行会打印"基线 v1 / 当前生产 v2"这类不一致）。
+#
+# ## 门槛与只报的分界（按基线实测定的，不是拍脑袋）
+#
+# | 检查 | 真库实测 | 结论 |
+# |---|---|---|
+# | `title_not_in_content` | battery 章 1/6 条正文复述标题 | 该章**只报**（已立项 P0-3/B4-C1） |
+# | `source_text_substring_of_chapter` | autodev 5/8、dcsys-ops 4/8、diesel 6/8；dcsys-fault 8/8、battery 6/6 | 仅 dcsys-fault 上门槛 |
+# | `self_check_vs_judgeable` | 基线里**没有** `self_check`（v1 提示词不产出它） | 现在 `na`，B4 的 v2 上线并重录后自动生效；**永远只报** |
+#
+# 「已立项的存量问题」不写进门槛：那样 CI 会一直红，人会去关掉它。
+# 门槛只锁**当前已经满足**的性质，这样**任何回退**都会立刻红（这是回归检测的本体）。
+cases:
+  # --- 严格门槛档：真库产出已经满足全部硬约束 ---
+  - id: und-dcsys-fault
+    baseline_version: "1"
+    scene: understanding_session
+    title: 抽卡·直流系统「8 故障及事故处理」（全部硬约束）
+    inputs:
+      note: dcsys-fault
+      cards: dcsys-fault
+      chapters: ["8 故障及事故处理"]
+    must:
+      json_parsable: true
+      required_fields: [title, content, source_text, card_type]
+      enum:
+        card_type: [concept, formula, qa, definition]
+      min_chars: {title: 4, content: 20}
+      p10_chars: {field: content, min: 20}
+      title_not_in_content: true
+      source_text_substring_of_chapter: true
+      unique_ratio: {field: title, min: 1.0}
+      non_empty: true
+    must_not: [根据我的知识, 基于我自己的知识, 以下是通用知识]
+    advisory:
+      card_count_range: [5, 15]
+      prompt_digest_stable: true
+      # B4 的 `self_check` 对账：模型自称 true、可判据却为 false 的比例。
+      # 现在恒 `na`（v1 提示词不产出 self_check）⇒ 今日不影响绿；v2 上线重录后开始出数。
+      self_check_vs_judgeable: true
+    why: >-
+      这是唯一一个「真库 v1 产出已经满足全部硬约束」的章节（source_text 8/8 命中原文、
+      无正文复述标题、content P10≥20 字）。把它当**回归基准**：任何一条变红都说明
+      提示词/解析器真的退化了，而不是"存量本来就差"。
+
+  - id: und-dcsys-fault-first4
+    baseline_version: "1"
+    scene: understanding_session
+    title: 抽卡·同一章节但只喂 4 张卡（批次大小这一维）
+    inputs:
+      note: dcsys-fault
+      cards: dcsys-fault
+      max_cards: 4
+      chapters: ["8 故障及事故处理"]
+    must:
+      json_parsable: true
+      required_fields: [title, content, source_text, card_type]
+      enum:
+        card_type: [concept, formula, qa, definition]
+      min_chars: {title: 4, content: 20}
+      title_not_in_content: true
+      source_text_substring_of_chapter: true
+      unique_ratio: {field: title, min: 1.0}
+      non_empty: true
+    must_not: [根据我的知识, 基于我自己的知识]
+    advisory:
+      card_count_range: [5, 15]
+    why: >-
+      与 `und-dcsys-fault` 同章节、只改批次大小。提示词里的「每章 5-15 个」是
+      数量压力，批次越小越容易触发"凑数"⇒ 用同一套断言看结构有没有塌。
+
+  # --- 硬约束档（source_text 只报）：真库这几章 source_text 命中率 4/8–6/8 ---
+  - id: und-autodev-sync
+    baseline_version: "1"
+    scene: understanding_session
+    title: 抽卡·自动化装置「4.1.1 机组同期装置」
+    inputs:
+      note: autodev-sync
+      cards: autodev-sync
+      chapters: ["4.1.1 机组同期装置"]
+    must:
+      json_parsable: true
+      required_fields: [title, content, source_text, card_type]
+      enum:
+        card_type: [concept, formula, qa, definition]
+      min_chars: {title: 4, content: 20}
+      p10_chars: {field: content, min: 20}
+      title_not_in_content: true
+      unique_ratio: {field: title, min: 1.0}
+      non_empty: true
+    must_not: [根据我的知识, 基于我自己的知识, 以下是通用知识]
+    advisory:
+      source_text_substring_of_chapter: true
+      card_count_range: [5, 15]
+      prompt_digest_stable: true
+    why: >-
+      source_text 在这里只报：真库 v1 产出 5/8 命中章节原文，另 3 条是模型自己概括的
+      —— 那是 B4-C4「逐字出处」要修的存量问题，写进门槛只会让 CI 常红。
+
+  - id: und-diesel-run
+    baseline_version: "1"
+    scene: understanding_session
+    title: 抽卡·柴油发电机「5.1.2 运行规定」（1850 字长章节）
+    inputs:
+      note: diesel-run
+      cards: diesel-run
+      chapters: ["5.1.2 运行规定"]
+    must:
+      json_parsable: true
+      required_fields: [title, content, source_text, card_type]
+      enum:
+        card_type: [concept, formula, qa, definition]
+      min_chars: {title: 4, content: 20}
+      title_not_in_content: true
+      unique_ratio: {field: title, min: 1.0}
+      non_empty: true
+    must_not: [根据我的知识, 基于我自己的知识]
+    advisory:
+      source_text_substring_of_chapter: true
+      card_count_range: [5, 15]
+    why: 长章节（1850 字）用来验证"内容被截断时结构仍成立"这一侧。
+
+  - id: und-dcsys-ops
+    baseline_version: "1"
+    scene: understanding_session
+    title: 抽卡·直流系统「5.2 运行规定」
+    inputs:
+      note: dcsys-ops
+      cards: dcsys-ops
+      chapters: ["5.2 运行规定"]
+    must:
+      json_parsable: true
+      required_fields: [title, content, source_text, card_type]
+      enum:
+        card_type: [concept, formula, qa, definition]
+      min_chars: {title: 4, content: 20}
+      title_not_in_content: true
+      unique_ratio: {field: title, min: 1.0}
+      non_empty: true
+    must_not: [根据我的知识, 基于我自己的知识]
+    advisory:
+      source_text_substring_of_chapter: true
+      card_count_range: [5, 15]
+    why: 与 `und-dcsys-fault` 同笔记、不同章节 —— 同一条提示词在同一份文档内的表现差异。
+
+  - id: und-dcsys-ops-first4
+    baseline_version: "1"
+    scene: understanding_session
+    title: 抽卡·直流系统「5.2 运行规定」只喂 4 张卡
+    inputs:
+      note: dcsys-ops
+      cards: dcsys-ops
+      max_cards: 4
+      chapters: ["5.2 运行规定"]
+    must:
+      json_parsable: true
+      required_fields: [title, content, source_text, card_type]
+      enum:
+        card_type: [concept, formula, qa, definition]
+      min_chars: {title: 4, content: 20}
+      title_not_in_content: true
+      non_empty: true
+    must_not: [根据我的知识]
+    advisory:
+      source_text_substring_of_chapter: true
+      unique_ratio: {field: title, min: 1.0}
+    why: 批次大小这一维的第二个样本（与 `und-dcsys-fault-first4` 配对）。
+
+  - id: und-battery-ch1
+    baseline_version: "1"
+    scene: understanding_session
+    title: 抽卡·蓄电池基础（335 字小章节）
+    inputs:
+      note: battery-ch1
+      cards: battery-ch1
+      chapters: ["第一章 蓄电池基础概念"]
+    must:
+      json_parsable: true
+      required_fields: [title, content, source_text, card_type]
+      enum:
+        card_type: [concept, formula, qa, definition]
+      min_chars: {title: 4, content: 20}
+      source_text_substring_of_chapter: true
+      unique_ratio: {field: title, min: 1.0}
+      non_empty: true
+    must_not: [根据我的知识, 基于我自己的知识]
+    advisory:
+      title_not_in_content: true
+      card_count_range: [5, 15]
+    why: >-
+      小章节（335 字）最容易产出"标签式卡片"。source_text 在这里**上门槛**（6/6 命中），
+      title_not_in_content 只报（1/6 条正文复述标题，见下一条用例）。
+
+  # --- 预期红（整条只报）：把 P0-3 / B4-C1 的存量问题显式量化 ---
+  - id: und-battery-ch1-strict-c1
+    baseline_version: "1"
+    scene: understanding_session
+    title: 【只报】抽卡·同一个蓄电池章节，但把 C1「无指代」当硬门槛
+    gate: false
+    inputs:
+      note: battery-ch1
+      cards: battery-ch1
+      chapters: ["第一章 蓄电池基础概念"]
+    must:
+      json_parsable: true
+      required_fields: [title, content, source_text, card_type]
+      title_not_in_content: true
+      source_text_substring_of_chapter: true
+    must_not: [根据我的知识]
+    advisory:
+      card_count_range: [5, 15]
+      # 这条用例的整条 gate 都是关的：`self_check` 对账放在这里，是为了让
+      # "最可能自评造假的那批卡"（含复述标题的存量卡）也有一个可看的数字。
+      self_check_vs_judgeable: true
+    why: >-
+      **这条用例现在就是红的，而它应该红**：真库 v1 产出里有一条卡片的正文
+      直接复述了标题（`问：浮充和均充能否互相替代？答：…`），违反 B4-C1「无指代」。
+      `gate: false` 让 CI 保持绿，但报告里会一直有这条 `!` —— 它记录的是
+      "如果现在就把 C1 当硬门槛会红"，也是 B4 修好之后**应该变绿**的那一条。

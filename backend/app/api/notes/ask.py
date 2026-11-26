@@ -39,10 +39,14 @@
 
 | event   | data                                                     | 出现时机 |
 |---------|----------------------------------------------------------|----------|
-| `meta`  | `{"provider": "<LLM 提供商>"}`                            | 首个事件，校验通过之后 |
+| `meta`  | `{"provider", "session_id", "history_used": null, "multiturn": false}` | 首个事件，校验通过之后 |
 | `token` | `{"content": "<片段>"}`                                   | 每个流式片段一个 |
 | `done`  | `{}`                                                     | 正常结束 |
 | `error` | `{"message": "<原因>"}`，部分分支另有 `error_code`        | 校验失败或流中断，**之后流即结束** |
+
+⚠️ `history_used` 在本端点恒为 **null**（不是 0）：浮层**不做多轮**（计划 §5.3），
+所以"参考了几轮上文"这个问题在这里**不适用**。写成 0 会让排障时读成"带得进历史但一轮都没带上"
+（A2 第 7 条的修正）。契约本身由 `multiturn: false` 明说。
 
 ⚠️ `error` 事件的两种形态：笔记不存在/问题为空/选中文本为空时带
 `error_code`（`EMPTY_QUESTION` / `EMPTY_SELECTED_TEXT`），
@@ -76,6 +80,7 @@ from ...schemas.common import EventStreamResponse
 from ...schemas.note_ask import NoteAskRequest
 from ...models.qa_history import TURN_STATUS_ABORTED, TURN_STATUS_FAILED, TURN_STATUS_OK
 from ...services import qa_history_service as qa_service
+from ...services.llm.prompts import note_ask_stream_messages, prompt_version
 from ...services.llm_service import LLMService
 from ...services.note_service import get_note_detail
 from ..auth import get_current_user_dependency
@@ -174,6 +179,8 @@ async def ask_note_stream(
             sources=None,
             context_turns=0,
             latency_ms=latency_ms,
+            # A1 第 5 条：浮层这一轮也要能回答"是哪一版提示词答的"。
+            prompt_version=prompt_version("note_ask_stream"),
         )
 
     async def event_stream():
@@ -197,30 +204,19 @@ async def ask_note_stream(
             context = "\n".join(context_parts)
 
             provider = get_settings().get_llm_config()["provider"]
+            # A2 第 7 条：`history_used` 原来硬编码 0，看起来像"本轮参考了 0 轮上文"，
+            # 而真相是**浮层根本不做多轮**（计划 §5.3）——两个意思在 meta 里必须能区分。
+            # 现在：`history_used: null`（= 不适用）+ `multiturn: false`（= 契约本身）。
+            # 前端 `NoteAskPanel` 只读 `provider`，所以这是纯语义修正，不改界面。
+            # 同时顺手修 `provider` 恒 NULL（P1-14 的另一半）：`provider_name` 原来
+            # 全函数无二次赋值，落库永远拿不到真实提供商。
+            provider_name = provider
 
-            # 首事件：LLM 提供商 + 会话（前端据 session_id 续聊、据 history_used 提示）
-            yield f"event: meta\ndata: {json.dumps({'provider': provider, 'session_id': session_id, 'history_used': 0}, ensure_ascii=False)}\n\n"
+            # 首事件：LLM 提供商 + 会话（浮层没有多轮，故不带 `history_used` 数字）
+            yield f"event: meta\ndata: {json.dumps({'provider': provider, 'session_id': session_id, 'history_used': None, 'multiturn': False}, ensure_ascii=False)}\n\n"
 
-            # 构建 messages
-            messages = [
-                {
-                    "role": "system",
-                    "content": (
-                        "你是一个知识渊博的学习助手。用户正在阅读其笔记并选中了其中一段文本向你提问。\n"
-                        "回答原则：\n"
-                        "1. 优先依据提供的笔记片段回答\n"
-                        "2. 如果片段信息不足，可结合你自己的知识补充，但请说明这部分是基于你的知识补充的\n"
-                        "3. 回答应聚焦于用户选中的文本及其上下文，详细有用"
-                    ),
-                },
-                {
-                    "role": "user",
-                    "content": (
-                        f"笔记《{note.title}》中用户选中的文本片段：\n{context}\n\n"
-                        f"用户选中的文本：{req.selected_text}\n\n问题：{req.question}"
-                    ),
-                },
-            ]
+            # 构建 messages（A1 第 4 条：与全局问答**共用**同一段硬性规则常量）
+            messages = note_ask_stream_messages(note.title, context, req.selected_text, req.question)
 
             # 流式输出 token（累积起来供落库：中止时也要保留已生成的部分）
             llm_service = LLMService()

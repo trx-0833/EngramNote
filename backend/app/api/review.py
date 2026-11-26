@@ -9,7 +9,9 @@
 - 提交答案（POST /api/review/submit）
 - **卡片直接复习**（GET /api/review/cards/due、POST /api/review/cards/{id}/submit）
 - 获取复习统计（GET /api/review/stats）
-- 获取复习历史（GET /api/review/history）
+
+（2026-11-19 C1：GET /history 孤儿端点已删除——复习历史无任何页面消费，
+身世与复活配方见 docs/orphan-endpoints-archive.md。）
 - 获取复习提醒概览（GET /api/review/reminders）
 
 设计决策：
@@ -53,7 +55,6 @@ from ..schemas.review import (
     SubmitAnswerRequest,
     SubmitAnswerResponse,
     ReviewStatsResponse,
-    ReviewHistoryResponse,
     ReminderResponse,
 )
 from ..services import (
@@ -174,27 +175,6 @@ async def get_review_stats(
     return ReviewStatsResponse(**stats)
 
 
-@router.get("/history", response_model=ReviewHistoryResponse)
-async def get_review_history(
-    current_user: User = Depends(get_current_user_dependency),
-    db: AsyncSession = Depends(get_db),
-    page: int = Query(1, ge=1),
-    page_size: int = Query(20, ge=1, le=100),
-):
-    """
-    获取复习历史（分页）
-
-    按答题时间降序排列，最新的在前。
-    """
-    result = await review_service.get_review_history(
-        user_id=current_user.id,
-        db=db,
-        page=page,
-        page_size=page_size,
-    )
-    return ReviewHistoryResponse(**result)
-
-
 @router.get("/cards/due", response_model=CardReviewListResponse)
 async def list_due_cards(
     limit: int = Query(20, ge=1, le=100),
@@ -214,7 +194,10 @@ async def list_due_cards(
     `scripts/migrate_review_states.py` 补建。
     """
     states = await review_state_service.list_due_states(
-        db, current_user.id, item_type=ITEM_TYPE_CARD, limit=limit,
+        db,
+        current_user.id,
+        item_type=ITEM_TYPE_CARD,
+        limit=limit,
     )
     if not states:
         # 即使本页为空也要给出真实总数（可能全被回收站过滤掉了），
@@ -224,44 +207,55 @@ async def list_due_cards(
     card_ids = [s.item_id for s in states]
     cards = {
         c.id: c
-        for c in (await db.execute(
-            select(KnowledgeCard).where(
-                KnowledgeCard.id.in_(card_ids),
-                KnowledgeCard.user_id == current_user.id,
-                # 回收站笔记的卡片不进复习队列
-                or_(
-                    KnowledgeCard.note_id.is_(None),
-                    select(Note.id).where(
-                        Note.id == KnowledgeCard.note_id,
-                        Note.trashed_at.is_(None),
-                    ).exists(),
-                ),
+        for c in (
+            await db.execute(
+                select(KnowledgeCard).where(
+                    KnowledgeCard.id.in_(card_ids),
+                    KnowledgeCard.user_id == current_user.id,
+                    # 回收站笔记的卡片不进复习队列
+                    or_(
+                        KnowledgeCard.note_id.is_(None),
+                        select(Note.id)
+                        .where(
+                            Note.id == KnowledgeCard.note_id,
+                            Note.trashed_at.is_(None),
+                        )
+                        .exists(),
+                    ),
+                )
             )
-        )).scalars().all()
+        )
+        .scalars()
+        .all()
     }
 
     items: list[CardReviewItem] = []
     for state in states:
         card = cards.get(state.item_id)
         if card is None:
-            # 卡片已删或笔记进了回收站：跳过（不改状态，删除时另行清理）
+            # 卡片已删或笔记进了回收站：跳过。
+            # （purge/重跑自 2026-11 起会同步清理 review_states —— 见
+            # note_service.purge_note 步骤 3.7 与 api/understanding.py 重跑块；
+            # 本跳过仅是防御性兜底，不再依赖"删除时另行清理"这个从未兑现的假设。）
             continue
-        items.append(CardReviewItem(
-            card_id=card.id,
-            title=card.title,
-            content=card.content,
-            summary=card.summary,
-            card_type=card.card_type.value if hasattr(card.card_type, "value") else str(card.card_type),
-            chapter_title=card.chapter_title,
-            note_id=card.note_id,
-            mastery_level=float(card.mastery_level or 0.0),
-            interval_days=state.interval_days,
-            repetition=state.repetition,
-            easiness_factor=state.easiness_factor,
-            next_review_at=state.next_review_at,
-            review_count=state.review_count,
-            lapses=state.lapses,
-        ))
+        items.append(
+            CardReviewItem(
+                card_id=card.id,
+                title=card.title,
+                content=card.content,
+                summary=card.summary,
+                card_type=card.card_type.value if hasattr(card.card_type, "value") else str(card.card_type),
+                chapter_title=card.chapter_title,
+                note_id=card.note_id,
+                mastery_level=float(card.mastery_level or 0.0),
+                interval_days=state.interval_days,
+                repetition=state.repetition,
+                easiness_factor=state.easiness_factor,
+                next_review_at=state.next_review_at,
+                review_count=state.review_count,
+                lapses=state.lapses,
+            )
+        )
 
     # `total` 是**真正到期的卡片总数**，不是本页条数。
     #
@@ -295,17 +289,26 @@ async def submit_card_review(
     - 不检查每日答题上限：卡片复习是"轻量回顾"，与答题限额分开计（限额针对答题）
     - `quiz_id` 允许为空（见 ReviewLog 模型的说明）：卡片级复习没有题目
     """
-    card = (await db.execute(
-        select(KnowledgeCard).where(
-            KnowledgeCard.id == card_id,
-            KnowledgeCard.user_id == current_user.id,
+    card = (
+        (
+            await db.execute(
+                select(KnowledgeCard).where(
+                    KnowledgeCard.id == card_id,
+                    KnowledgeCard.user_id == current_user.id,
+                )
+            )
         )
-    )).scalars().first()
+        .scalars()
+        .first()
+    )
     if card is None:
         raise AppError(CARD_NOT_FOUND, "卡片不存在", 404)
 
     state = await review_state_service.get_state(
-        db, current_user.id, ITEM_TYPE_CARD, card_id,
+        db,
+        current_user.id,
+        ITEM_TYPE_CARD,
+        card_id,
     )
     if state is None:
         raise AppError(CARD_REVIEW_STATE_UNAVAILABLE, "卡片复习状态不可用", 404)
@@ -320,9 +323,7 @@ async def submit_card_review(
     # 卡片复习会继续按 SM-2 排期，而两者写的是同一批 review_states 行 ——
     # 同一张卡在两条路径间来回切换会得到互相矛盾的间隔。
     # 现在两条路径都走 `scheduler_service.advance`。
-    effective = await user_settings_service.get_effective_settings(
-        db, current_user.id
-    )
+    effective = await user_settings_service.get_effective_settings(db, current_user.id)
     outcome = scheduler_service.advance(
         state,
         quality,
@@ -331,30 +332,37 @@ async def submit_card_review(
         settings=user_settings_service.scheduling_settings(effective),
     )
     await review_state_service.apply_schedule_result(
-        db, current_user.id, ITEM_TYPE_CARD, card_id,
-        outcome=outcome, quality=quality, now=now,
+        db,
+        current_user.id,
+        ITEM_TYPE_CARD,
+        card_id,
+        outcome=outcome,
+        quality=quality,
+        now=now,
     )
 
     # 事件流：quiz_id 为空表示卡片级复习；card_id 让记录能归到具体卡片
-    db.add(ReviewLog(
-        user_id=current_user.id,
-        quiz_id=None,
-        card_id=card_id,
-        note_id=card.note_id,
-        user_answer=req.user_answer or "",
-        is_correct=quality >= 3,
-        quality=quality,
-        self_rating=quality,
-        grading_method="self_rating",
-        # 阶段 3.6：卡片复习**一定**有调度（没有占位提交这条路），
-        # 所以这两个字段恒有值 —— 它同时也是最干净的校准数据来源：
-        # 自评档位明确、无机器判分噪声。
-        rating=outcome.rating,
-        predicted_retention=outcome.predicted_retention,
-        item_type="card",
-        time_spent_ms=req.time_spent_ms,
-        review_at=now,
-    ))
+    db.add(
+        ReviewLog(
+            user_id=current_user.id,
+            quiz_id=None,
+            card_id=card_id,
+            note_id=card.note_id,
+            user_answer=req.user_answer or "",
+            is_correct=quality >= 3,
+            quality=quality,
+            self_rating=quality,
+            grading_method="self_rating",
+            # 阶段 3.6：卡片复习**一定**有调度（没有占位提交这条路），
+            # 所以这两个字段恒有值 —— 它同时也是最干净的校准数据来源：
+            # 自评档位明确、无机器判分噪声。
+            rating=outcome.rating,
+            predicted_retention=outcome.predicted_retention,
+            item_type="card",
+            time_spent_ms=req.time_spent_ms,
+            review_at=now,
+        )
+    )
     await db.commit()
 
     await mastery_service.refresh_card_mastery(card_id, db, user_id=current_user.id)
@@ -395,9 +403,7 @@ async def get_reminders(
     避免 "reminders" 被识别为 review_id。
     """
     try:
-        reminders = await _notification_service.get_reminders(
-            user_id=current_user.id, db=db
-        )
+        reminders = await _notification_service.get_reminders(user_id=current_user.id, db=db)
         return ReminderResponse(**reminders)
     except (HTTPException, AppError):
         # 透传**已知的错误契约异常**，交给上层统一渲染：
@@ -412,7 +418,8 @@ async def get_reminders(
     except Exception as e:
         logger.error(
             "获取复习提醒失败: user_id=%s, err=%s",
-            current_user.id, e,
+            current_user.id,
+            e,
             exc_info=True,
         )
         raise AppError(REVIEW_REMINDERS_FAILED, "获取复习提醒数据失败", 500) from e

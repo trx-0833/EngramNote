@@ -157,8 +157,10 @@ sleep 3
 
 echo "[START] Celery Worker..."
 cd "$BACKEND_DIR"
-# Linux 不需要 --pool=solo（那是 Windows 专用），使用默认 prefork 池
-python -m celery -A app.tasks.celery_app:celery_app worker --loglevel=info &
+# 单写者约束（sqlite-single-writer.md D1）：Linux 也必须 solo 池 + 并发 1。
+# 旧注释「Linux 用默认 prefork 池」是错的——prefork 会 fork 出 N 个进程并发写
+# 同一个 SQLite，且每个进程各加载一份 ~2.3GB 嵌入模型（2026-11 审计 04/01/06 三方一致）。
+python -m celery -A app.tasks.celery_app:celery_app worker --loglevel=info --pool=solo -c 1 &
 CELERY_PID=$!
 
 # 检测并清理残留的 Beat pidfile（旧进程已不存在时）

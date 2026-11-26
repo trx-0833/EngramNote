@@ -89,6 +89,7 @@ def convert(
     config_path: Optional[str | Path] = None,
     api_token: Optional[str] = None,
     server_url: Optional[str] = None,
+    progress_cb=None,
 ) -> ConversionResult:
     """
     单文件转换
@@ -107,6 +108,10 @@ def convert(
         config_path: 配置文件路径，None 使用默认配置
         api_token: MinerU API 令牌，优先级高于配置文件和环境变量
         server_url: MinerU 服务器 URL，优先级高于配置文件和环境变量
+        progress_cb: 可选同步回调 (progress, stage_msg)——云端轮询路径每次
+            轮询后调用（时长基准的近似进度：云端 API 只回报状态不回报
+            百分比；回调的真正价值是持续刷新心跳与阶段文案，
+            2026-11 审计 01-M8）。本地 pipeline 路径不调用（子进程不透明）。
 
     Returns:
         ConversionResult 转换结果对象
@@ -222,6 +227,7 @@ def convert(
                         start_page_id if not is_chunked else 0,
                         end_page_id if not is_chunked else None,
                         config,
+                        progress_cb=progress_cb,
                     )
                 except Exception as exc:
                     _error_holder[0] = exc
@@ -454,6 +460,7 @@ def _process_with_mineru(
     start_page_id: int,
     end_page_id: Optional[int],
     config: Dict[str, Any],
+    progress_cb=None,
 ) -> ConversionResult:
     """
     本地 MinerU 处理函数（MinerU **4.x**：子进程调 `mineru-kit parse`）。
@@ -488,6 +495,7 @@ def _process_with_mineru(
             start_page_id,
             end_page_id,
             config,
+            progress_cb=progress_cb,
         )
 
     cli = find_mineru_cli(config)
@@ -658,6 +666,7 @@ def _process_with_remote_api(
     start_page_id: int,
     end_page_id: Optional[int],
     config: Dict[str, Any],
+    progress_cb=None,
 ) -> ConversionResult:
     """远程 API 处理函数（通过 HTTP 调用 MinerU 服务）"""
     api_token = config.get("api_token") or _load_env_config().get("MINERU_API_TOKEN")
@@ -791,6 +800,19 @@ def _process_with_remote_api(
                         if task_state:
                             desc = state_desc.get(task_state, task_state)
                             logger.info(f"任务状态: {desc} (file_name={intake_path.name})")
+                            # 2026-11 审计 01-M8：每次轮询都回调——云端 API 只回报
+                            # 状态不回报百分比，这里是**时长基准的近似进度**；
+                            # 真正的价值是持续刷新心跳 + 阶段文案（防 900s 误杀、
+                            # 让用户看到"排队/解析中"而不是卡死假象）。
+                            if progress_cb:
+                                _elapsed = remote_timeout - (deadline - time.time())
+                                progress_cb(
+                                    min(
+                                        0.9,
+                                        0.15 + 0.75 * (_elapsed / remote_timeout if remote_timeout > 0 else 0),
+                                    ),
+                                    f"云端解析：{desc}（{int(_elapsed)}/{remote_timeout}s）",
+                                )
                             if task_state == "failed":
                                 error_msg = extract_result[0].get("err_msg", "")
                                 return ConversionResult(
@@ -819,8 +841,33 @@ def _process_with_remote_api(
                                         error=f"下载结果失败: HTTP {zip_resp.status_code}",
                                         success=False,
                                     )
+                                # C9（2026-11 审计 03-V05）：MinerU 结果 zip 的下载与解压加上限。
+                                # 前提条件是"云端被攻破或存储链路被劫持"（低概率高影响），
+                                # 防的是磁盘被写满 + 解压炸弹。上限取 1GB（与上传侧
+                                # max_archive_uncompressed_mb 同量级但更宽松——云端产物
+                                # 可能含大量图片，比用户上传的压缩包预期更大）。
+                                _ZIP_DL_LIMIT = 1024 * 1024 * 1024  # 1 GB
+                                _cl = zip_resp.headers.get("Content-Length")
+                                if _cl and int(_cl) > _ZIP_DL_LIMIT:
+                                    return ConversionResult(
+                                        title="",
+                                        source_path=str(intake_path),
+                                        error=f"MinerU 结果 zip 声称 {_cl} 字节，超过 {_ZIP_DL_LIMIT // (1024 * 1024)}MB 上限",
+                                        success=False,
+                                    )
+                                _dl_bytes = 0
                                 with open(zip_path, "wb") as f:
                                     for chunk in zip_resp.iter_content(chunk_size=8192):
+                                        _dl_bytes += len(chunk)
+                                        if _dl_bytes > _ZIP_DL_LIMIT:
+                                            f.close()
+                                            zip_path.unlink(missing_ok=True)
+                                            return ConversionResult(
+                                                title="",
+                                                source_path=str(intake_path),
+                                                error=f"MinerU 结果 zip 流式累计超 {_ZIP_DL_LIMIT // (1024 * 1024)}MB 上限（无 Content-Length 或不实）",
+                                                success=False,
+                                            )
                                         f.write(chunk)
 
                                 extract_dir = output_dir / file_stem
@@ -999,27 +1046,41 @@ def _safe_extract_zip(zip_path: Path, output_dir: Path) -> None:
 
     with zipfile.ZipFile(zip_path, "r") as zf:
         for member in zf.infolist():
-            member_path = PurePosixPath(member.filename)
-            if member_path.is_absolute() or ".." in member_path.parts:
-                logger.warning(f"跳过不安全的 ZIP 条目: {member.filename}")
-                continue
-            if member.external_attr >> 28 == 0xA:
-                logger.warning(f"跳过符号链接 ZIP 条目: {member.filename}")
-                continue
-            target_path = (output_root / Path(*member_path.parts)).resolve()
-            if target_path != output_root and output_root not in target_path.parents:
-                logger.warning(f"跳过不安全的 ZIP 条目: {member.filename}")
-                continue
-            if member.is_dir():
-                target_path.mkdir(parents=True, exist_ok=True)
-                continue
-            target_path.parent.mkdir(parents=True, exist_ok=True)
-            with zf.open(member, "r") as source, open(target_path, "wb") as dest:
-                while True:
-                    chunk = source.read(8192)
-                    if not chunk:
-                        break
-                    dest.write(chunk)
+            # C9（2026-11 审计 03-V05）：解压累计字节与条目数上限。
+            # 与上传侧 check_archive 同思路——MinerU 云端产物可能被劫持，
+            # zip 炸弹会写满磁盘或解出亿万小文件占 inode。
+            _EXTRACT_BYTE_LIMIT = 1024 * 1024 * 1024  # 1 GB（与下载上限一致）
+            _EXTRACT_ENTRY_LIMIT = 10000
+            if len(zf.infolist()) > _EXTRACT_ENTRY_LIMIT:
+                raise ValueError(f"ZIP 条目数 {len(zf.infolist())} 超上限 {_EXTRACT_ENTRY_LIMIT}，疑似产物异常")
+            _extracted_bytes = 0
+            for member in zf.infolist():
+                member_path = PurePosixPath(member.filename)
+                if member_path.is_absolute() or ".." in member_path.parts:
+                    logger.warning(f"跳过不安全的 ZIP 条目: {member.filename}")
+                    continue
+                if member.external_attr >> 28 == 0xA:
+                    logger.warning(f"跳过符号链接 ZIP 条目: {member.filename}")
+                    continue
+                target_path = (output_root / Path(*member_path.parts)).resolve()
+                if target_path != output_root and output_root not in target_path.parents:
+                    logger.warning(f"跳过不安全的 ZIP 条目: {member.filename}")
+                    continue
+                if member.is_dir():
+                    target_path.mkdir(parents=True, exist_ok=True)
+                    continue
+                target_path.parent.mkdir(parents=True, exist_ok=True)
+                with zf.open(member, "r") as source, open(target_path, "wb") as dest:
+                    while True:
+                        chunk = source.read(8192)
+                        if not chunk:
+                            break
+                        _extracted_bytes += len(chunk)
+                        if _extracted_bytes > _EXTRACT_BYTE_LIMIT:
+                            raise ValueError(
+                                f"解压累计 {_extracted_bytes} 字节超上限 {_EXTRACT_BYTE_LIMIT}，疑似 zip 炸弹"
+                            )
+                        dest.write(chunk)
 
 
 def _normalize_api_base_url(url: str) -> str:

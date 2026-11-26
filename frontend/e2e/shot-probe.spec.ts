@@ -169,7 +169,6 @@ const PAGES: { name: string; path: string }[] = [
   { name: '10-review-cards', path: '/review/cards' },
   { name: '11-review-quick', path: '/review/quick/note-1' },
   { name: '12-today', path: '/today' },
-  { name: '13-daily', path: '/daily' },
   { name: '14-qa', path: '/qa' },
   { name: '15-upload', path: '/upload' },
   { name: '16-goals', path: '/goals' },

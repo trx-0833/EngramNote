@@ -82,9 +82,9 @@ describe('highlightCitation 的退化路径', () => {
   it('能在渲染文本里定位并包一层 mark', () => {
     const container = document.createElement('div');
     const p = document.createElement('p');
-    p.textContent = '拉哇水电站装设多台水轮发电机组。';
+    p.textContent = '示例水电站装设多台水轮发电机组。';
     container.appendChild(p);
-    const md = '拉哇水电站装设多台水轮发电机组。';
+    const md = '示例水电站装设多台水轮发电机组。';
     const result = highlightCitation(container, md, 0, md.length);
     expect(result.highlighted).toBe(true);
     expect(container.querySelector('mark.citation-highlight')).not.toBeNull();

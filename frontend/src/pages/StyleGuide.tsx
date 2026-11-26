@@ -127,8 +127,8 @@ const ICON_GROUPS: { title: string; names: IconName[] }[] = [
     names: [
       'dashboard',
       'today',
+      'review',
       'review-cards',
-      'daily',
       'projects',
       'assessment',
       'goals',

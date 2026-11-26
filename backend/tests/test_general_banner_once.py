@@ -9,7 +9,7 @@
 from __future__ import annotations
 
 
-from app.api.understanding import (
+from app.api.qa_stream import (
     _GENERAL_PREFIX,
     _strip_general_banner,
 )

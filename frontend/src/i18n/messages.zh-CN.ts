@@ -108,8 +108,8 @@ const zhCN = {
     /** 分组标题 */
     sectionLearning: '学习',
     today: '今日学习',
+    review: '答题复习',
     reviewCards: '卡片复习',
-    daily: '今日资料',
     projects: '项目',
     assessment: '学习评估',
     goals: '学习目标',
@@ -660,6 +660,10 @@ const zhCN = {
   /** 仪表盘 / 首页（`Dashboard`，i18n 阶段 3） */
   dashboard: {
     welcome: '欢迎使用 EngramNote',
+    // 体验微批（2026-11-21）：按时段问候
+    greetingMorning: '早上好',
+    greetingAfternoon: '下午好',
+    greetingEvening: '晚上好',
     tagline: 'AI 驱动的学习笔记管理与知识库工具',
     uploadNew: '上传新资料',
     todayLearn: '今日学习',
@@ -688,6 +692,12 @@ const zhCN = {
     dueToday: '今日待复习: {count} 题',
     todayDone: '今日已完成 {count} 题 | 正确率 {accuracy}%',
     startReview: '开始复习',
+    // C18（2026-11-20）：清积压模式——当 due_count > daily_limit 时，
+    // 显示积压量并提供一键调高上限（调高后可去设置页改回）
+    backlog: '积压 {backlog} 题，今日配额 {limit} 题',
+    catchUp: '追赶（调高今日上限至 {count}）',
+    catchUpDone: '已调高，去刷题 →',
+    catchUpError: '调高失败，请稍后再试或去设置页手动调整',
     weakPoints: '薄弱点',
     /** 每日任务类型（与 dashboard.taskReview 同一批说法） */
     taskReview: '复习',
@@ -768,54 +778,6 @@ const zhCN = {
     // ---- 确认框 ----
     deleteConfirm: '确定删除此学习目标？',
     deleteImpact: '此操作不可恢复。',
-  },
-
-  /** 今日资料页（`DailyMaterials`，i18n 阶段 3） */
-  dailyMaterials: {
-    title: '今日资料',
-    newFolder: '新建文件夹',
-    creating: '创建中...',
-    // ---- 状态筛选 ----
-    filterAll: '全部',
-    filterProcessing: '处理中',
-    filterCompleted: '已完成',
-    filterFailed: '失败',
-    // ---- 相对日期 ----
-    today: '今天',
-    yesterday: '昨天',
-    // ---- 文件夹 ----
-    emptyFolders: '还没有文件夹',
-    emptyFoldersHint: '创建一个文件夹来组织今天的学习资料',
-    /** 新建文件夹时的默认名，如「2024-01-15 学习资料」 */
-    defaultFolderName: '{date} 学习资料',
-    folderNameLabel: '文件夹名称',
-    folderNameEmpty: '文件夹名称不能为空',
-    saveNameLabel: '保存名称',
-    cancelRenameLabel: '取消重命名',
-    renameFolderLabel: '重命名文件夹',
-    deleteFolderLabel: '删除文件夹',
-    fileCount: '{count} 个文件',
-    saving: '保存中...',
-    save: '保存',
-    cancel: '取消',
-    rename: '重命名',
-    delete: '删除',
-    deleteFolderConfirm: '确定删除此文件夹？',
-    // ---- 文件 ----
-    loading: '加载中...',
-    uploadFile: '上传文件',
-    uploading: '上传中...',
-    noMatchingFiles: '没有符合筛选条件的文件',
-    emptyFolder: '文件夹为空',
-    emptyFolderHint: '点击上方按钮上传学习资料',
-    // ---- 错误 ----
-    loadFailed: '加载失败',
-    loadDetailFailed: '加载详情失败',
-    createFailed: '创建失败',
-    renameFailed: '重命名失败',
-    uploadFailed: '上传失败',
-    unsupportedFormat: '不支持的文件格式: {ext}',
-    uploadedConverting: '文件已上传，正在转换...',
   },
 
   /** 学习评估页（`LearningAssessment`，i18n 阶段 3） */
@@ -902,6 +864,9 @@ const zhCN = {
     untitledNote: '未命名笔记',
     totalCount: '共 {count} 道题',
     totalFiltered: '，筛选后 {count} 道',
+    // C18（2026-11-20）：与知识卡片互链
+    crossLinkCards: '这些题目对应的知识卡片 → 知识卡片',
+    crossLinkCardsHint: '同一批理解结果的记忆面',
     searchPlaceholder: '搜索题目内容...',
     filterBy: '按{label}筛选',
     filterAll: '全部',
@@ -1128,14 +1093,56 @@ const zhCN = {
     allowGeneralWarn: '开启后，答案可能包含不来自你资料的内容，会在开头标注',
     // A1：引用结构审计（只在异常时出现）
     citationInvalid: '回答里出现了不存在的引用：{list}',
-    citationLowCoverage: '这句回答只有 {percent}% 的句子标了引用，建议核对来源',
+    /**
+     * 覆盖率不足的告警（2026-11-23 改口径：**明说"不计为有依据"**）。
+     *
+     * 改造前的文案是"建议核对来源"，只说"稀"，**没说后果**；而 `answer_grounded`
+     * 的第三半就是这条门槛 ⇒ 覆盖率不足时这一轮**就是**判"不算有依据"。文案必须与
+     * 判定说同一件事（`docs/ai-audit-2026-11.md` 反复出现的病根：同一个数字指多件事）。
+     *
+     * ⚠️ 渲染条件（`QA.tsx` 的 `showLowCoverage`）：`answerGrounded === false`
+     * ∧ `coverageApplicable` ∧ `coverage < minCitedCoverage` ∧ 至少一条合法引用
+     * —— 所以它**不会**与"后端判 true"同时出现（那会自相矛盾），也不会抢
+     * "本回答没有标注任何来源"那条横幅的活（一条合法引用都没有时由那条说）。
+     */
+    citationLowCoverage:
+      '这句回答只有 {percent}% 的句子标了引用（门槛 {threshold}%），因此这一轮不计为有依据',
+    /**
+     * E②（2026-11-23 批准，只接这一条）：违约收纳段被**整段剥离**时的横幅。
+     *
+     * 由**代码**判定并渲染（判据来自 `utils/citationContract.ts`，与后端同名同义）：
+     * 该节内出现任何 `[n]` ⇒ 这一节不来自资料、已从"被测文本"里摘掉。
+     * 必须告诉用户"剥了 N 字"：否则"剥离"只体现在审计字段里，用户看不到。
+     */
+    citationOutOfSourceStripped: '这一段（{chars} 字）不来自你的资料，已从引用核对中剥离',
+    /**
+     * 同上，但被剥掉的段落里**出现过越界编号**时用这一条。
+     *
+     * 为什么必须分开：只写"剥了 N 字"的话，"越界引用被剥掉"这件事就等于被洗白了
+     * （`review/C-repair-logic.md` C-03）。文案要点明编号本身。
+     */
+    citationOutOfSourceStrippedWithInvalidRefs:
+      '这一段（{chars} 字）不来自你的资料，已从引用核对中剥离；其中还含有不存在的引用 {list}',
     // C1 降级版：数字在引用原文里找不到（只在确认时出现）
     numericMismatch: '有 {count} 句话里的数字在引用原文里找不到，建议核对',
     notGrounded: '这一轮没有在你的笔记里检索到相关内容，下面的回答不基于你的资料',
+    /**
+     * A2：检索到了资料、答案却一句引用都没标（真库 4/10 轮会命中）。
+     *
+     * 由**代码**判定并渲染，不让模型自己写 —— 与 A6 的通用知识横幅同一机制的反向用法。
+     * 措辞刻意区分"检索到"与"用到"：检索到 N 段是事实，"用到了"只有 `[n]` 才能证明。
+     */
+    answerNotCited:
+      '本回答没有标注任何来源：检索到 {count} 段资料，但答案里没有任何 [编号]，无法逐句核对',
     copied: '已复制',
     copyFailed: '复制失败，请手动选择文本',
-    // 来源改成可折叠（宽屏仍保留右栏）
-    sourcesFold: '引用来源（{count} 篇）',
+    /**
+     * 来源折叠标题（A2：中性措辞，不报喜）。
+     *
+     * 改造前是「引用来源（{count} 篇）」—— 只报"有几篇"，不报"有几篇没被用到"，
+     * 而后者才是用户需要的信号。`{uncited}` 允许为 0（"0 篇未被答案引用"是事实，不是夸奖）。
+     */
+    sourcesFold: '引用来源（{count} 篇，其中 {uncited} 篇未被答案引用）',
     // 空态推荐问题：点一下填进输入框，不直接发送（用户还能改）
     suggestionTitle: '试试这样问',
     suggestion1: '总结我最近的笔记里有哪些要点',
@@ -1258,6 +1265,10 @@ const zhCN = {
     untitledNote: '未命名笔记',
     totalCount: '共 {count} 张卡片',
     graphView: '图谱视图',
+    // C18（2026-11-20）：与问题集互链——两个页面看的是同一批理解结果的
+    // 两面（记忆面 vs 练习面），此前用户分不清它们的关系。
+    crossLinkQuestions: '这些卡片对应的练习题 → 问题集',
+    crossLinkQuestionsHint: '同一批理解结果的练习面',
     searchPlaceholder: '搜索卡片标题或内容...',
     empty: '暂无知识卡片',
     emptyHint: '请先上传笔记并触发理解管道',
@@ -1791,7 +1802,7 @@ const zhCN = {
     },
     content: {
       title: '内容与生成',
-      desc: '控制 AI 生成语言、卡片数量与清洗规则。',
+      desc: '控制 AI 生成语言、卡片数量，以及清洗时改哪几处 —— 每条都能单独关。',
       outputLocale: 'AI 输出语言',
       outputLocaleHint: '只影响新生成的内容；已有卡片不会被改写。',
       localeFollow: '跟随界面',
@@ -1801,12 +1812,39 @@ const zhCN = {
       cardCapHint: '一次理解最多新增多少张卡。范围 50–1000，防止一次灌入太多。',
       cards: '张 / 次',
       invalidCardCap: '请输入 50–1000 之间的整数',
-      cleanFormula: '简化公式',
-      cleanFormulaHint: '把行内公式里的多余空格/符号压紧。只影响下一次清洗。',
-      cleanSpacing: '规范化空格',
-      cleanSpacingHint: '压缩数字与字母前后的多余空格。只影响下一次清洗。',
-      cleanHeadings: '规范化标题层级',
-      cleanHeadingsHint: '修正跳级的 Markdown 标题。只影响下一次清洗。',
+      // ---- 三条清洗开关（C4，2026-11-22）----
+      // 文案的**唯一来源**是 `使用时的想法.txt:5-8` 的用户原话：
+      // 他不认识"简化公式 / 规范化空格 / 规范化标题层级"这类内部叫法，
+      // 所以标签写他当时怎么说的，说明写"打开后会变成什么"，样本给逐字对照。
+      // ⚠️ 标题那条**不许承诺"保证正确"**：`infer_heading_level` 自己写明
+      // 「没有唯一正确答案时的默认选择是不动」，它只对带编号的标题下结论
+      // （`_agenttmp/ai-audit/06b-rebuttal.md` §C）。
+      cleanFormula: '简单公式去掉 $ 号，方便我直接编辑',
+      cleanFormulaHint:
+        '打开后：公式里的 $ 号与 LaTeX 记号都会去掉，变成你手写的样子（6.34m*61.95m）。' +
+        '带上下标、分数、希腊字母的公式整条不动 —— 宁可漏改，不会改错。',
+      cleanFormulaStateOn: '当前已启用',
+      cleanFormulaStateOff: '当前未启用（默认是关的）',
+      cleanFormulaRerun: '存量笔记不会自动重跑：打开后要重新清洗那一篇，新规则才会用上。',
+      cleanSpacing: '数字、字母前后多出来的空格取消',
+      cleanSpacingHint:
+        '打开后：连续两个以上的空格压成一个。正确的那一个空格不动，' +
+        '所以 220 kV 不会被压成 220kV。',
+      cleanHeadings: '大标题和小标题不再都是 ##',
+      cleanHeadingsHint:
+        '打开后：带编号的标题按编号对齐层级，大标题和小标题不再都是 ##。' +
+        '只对带编号的标题下结论 —— 没编号的、以及 35kV 这种「数字+单位」开头的' +
+        '（不算章节号）一律不动，已有的层级也不会被往下压。' +
+        '单看一行标题判断不出它是几级，所以这条只保证「有依据才改」，不保证改得对。',
+      cleanSample: '改前 / 改后样本',
+      cleanSampleBefore: '改前',
+      cleanSampleAfter: '改后',
+      cleanFormulaSampleBefore: '$6.34m \\times 61.95m$',
+      cleanFormulaSampleAfter: '6.34m*61.95m',
+      cleanSpacingSampleBefore: '共 10  台机组',
+      cleanSpacingSampleAfter: '共 10 台机组',
+      cleanHeadingsSampleBefore: '## 一、范围\n## 1.2 保护配置',
+      cleanHeadingsSampleAfter: '## 一、范围\n### 1.2 保护配置',
     },
     appearance: {
       title: '外观与语言',
@@ -1852,6 +1890,21 @@ const zhCN = {
       exporting: '导出中…',
       exportDone: '导出已开始',
       exportFailed: '导出失败',
+      exportAll: '导出全部数据',
+      exportAllHint: 'ZIP 内含笔记、卡片、题目、复习记录、目标与问答历史（JSONL）。',
+      exportAllAction: '导出全部',
+      exportingAll: '导出中…',
+      exportAllDone: '导出已开始',
+      exportAllFailed: '导出失败',
+      backup: '数据库备份',
+      backupHint: '每日 00:30 自动快照；也可立即手动备份。',
+      backupValue: '{count} 份快照 · {size} · 上次 {time}',
+      backupNone: '还没有成功备份',
+      backupKeep: '保留最近 {keep} 份',
+      backupNow: '立即备份',
+      backupRunning: '备份中…',
+      backupDone: '备份已触发',
+      backupFailed: '备份失败',
       version: '版本',
     },
   },

@@ -273,7 +273,7 @@ WARNING | 嵌入模型已降级加载: BAAI/bge-small-zh-v1.5（配置主模型�
 | 级别 | 发现 | 证据 |
 |---|---|---|
 | 🟡 | **页面有两个 `<h1>`**：页面标题 + 正文首个标题 | 实测 `walk1.json` B03 |
-| 🟡 | **标题把两个标题拼在一起**：「拉哇水电站运行技术标准**气系统运行技术标准**」（中间无分隔）。同库其它笔记是同一形态，说明是标题生成规则的问题，不是个例 | DB 实测 |
+| 🟡 | **标题把两个标题拼在一起**：「示例水电站运行技术标准**气系统运行技术标准**」（中间无分隔）。同库其它笔记是同一形态，说明是标题生成规则的问题，不是个例 | DB 实测 |
 | 🟡 | 「开启 ADHD Reader」按钮独占一整行，位置在正文上方，与阅读动作的关系不明显 | 截图 |
 | 🟡 | **选中提问浮层疑似共用 §3.12 的重复 bug** —— `NoteAskPanel.tsx:196` 与 `QA.tsx:250` 用同一个 hook、同一种写法。⚠️ **这是代码层推断，不是观测**：我两次尝试都没能定位到浮层的输入框（它是可拖拽浮窗） | `NoteAskPanel.tsx:80,196` |
 | ✅ | **阅读位置记忆精确恢复**：滚到 3000px → 切到仪表盘 → 回来，仍在 **3000px**（`使用时的想法.txt` 第 1 条已修好） | `walk2.json` 2c |
@@ -647,23 +647,23 @@ pushDelta(String(payload.content || ''), (delta) => {
 
 ```powershell
 # 1) 隔离栈（真实库零写入）
-cd D:\engramnote\backend
-$env:ENGRAMNOTE_E2E_TMP='D:\engramnote\backend\data\_uxwalk'; $env:ENGRAMNOTE_E2E_KEEP='1'
+cd <REPO>\backend
+$env:ENGRAMNOTE_E2E_TMP='<REPO>\backend\data\_uxwalk'; $env:ENGRAMNOTE_E2E_KEEP='1'
 $env:ENGRAMNOTE_E2E_API_PORT='8011'; $env:ENGRAMNOTE_E2E_CONTROL_PORT='8012'
 $env:E2E_FULL_PORT='5183'; $env:LLM_PROVIDER='glm'
 & "$env:USERPROFILE\anaconda3\envs\mineru_env\python.exe" scripts\_e2e_full_runner.py
 
 # 2) 前端
-cd D:\engramnote\frontend
+cd <REPO>\frontend
 $env:VITE_API_TARGET='http://localhost:8011'; npm.cmd run dev -- --port 5183 --strictPort
 
 # 3) 走查（九个轮次）
-cd D:\engramnote\_agenttmp\uxwalk
+cd <REPO>\_agenttmp\uxwalk
 node walk1.mjs; node walk2.mjs; node walk3.mjs; node walk4.mjs; node walk5.mjs
 node walk6.mjs; node walk7.mjs; node walk8.mjs; node walk9.mjs
 
 # 4) 直连取证
-cd D:\engramnote\backend
+cd <REPO>\backend
 & "$env:USERPROFILE\anaconda3\envs\mineru_env\python.exe" data\_uxwalk\_sse.py
 & "$env:USERPROFILE\anaconda3\envs\mineru_env\python.exe" data\_uxwalk\_analyze.py
 & "$env:USERPROFILE\anaconda3\envs\mineru_env\python.exe" data\_uxwalk\_understand_quality.py

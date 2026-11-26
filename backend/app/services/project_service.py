@@ -35,9 +35,13 @@ from ..services.vault_path import (
     EXT_TO_SOURCE_TYPE,
     inbox_prefix,
 )
-from ..services.storage_service import list_source_files
+from ..config import get_settings
+from ..services import pdf_crop
+from ..services.storage_service import list_source_files, resolve_local_path
+from ..services.upload_safety import validate_staged_file
 from ..tasks.dispatch import dispatch
 from ..services.vault_meta import write_note_meta, write_project_meta
+from ..utils.insert_order import newest_first
 
 logger = logging.getLogger(__name__)
 
@@ -115,7 +119,9 @@ async def list_projects(db: AsyncSession, user_id: str) -> List[Dict]:
     Returns:
         List[Dict]: 项目列表
     """
-    stmt = select(Project).where(Project.user_id == user_id).order_by(Project.created_at.desc())
+    # 展示倒序：`created_at` 并列时按插入序 tiebreak（Windows 时钟粒度 ≈15.6ms，
+    # 连着建两个项目可以落在同一个刻度上），否则项目列表顺序不固定
+    stmt = select(Project).where(Project.user_id == user_id).order_by(*newest_first(Project.created_at))
     result = await db.execute(stmt)
     projects = result.scalars().all()
     return [await build_response(p, db) for p in projects]
@@ -145,7 +151,9 @@ async def get_project(db: AsyncSession, project_id: str, user_id: str) -> Option
         select(Note)
         .join(NoteProject, NoteProject.note_id == Note.id)
         .where(NoteProject.project_id == project_id, Note.trashed_at.is_(None))
-        .order_by(Note.created_at.desc())
+        # ⚠️ JOIN 了 `note_projects`，所以 rowid **必须**带表名前缀（`notes.rowid`）：
+        # 裸 `rowid` 在两张表都有的 JOIN 里是 `ambiguous column name`，直接 500。
+        .order_by(*newest_first(Note.created_at, "notes"))
     )
     notes_result = await db.execute(notes_stmt)
     notes = notes_result.scalars().all()
@@ -276,8 +284,9 @@ async def scan_project_source(db: AsyncSession, project: Project, user_id: str) 
     本函数：
     1. 列出 inbox/source/ 下所有文件
     2. 跳过不支持扩展名与已导入（original_file_path 相同）的文件
-    3. 为每个新文件创建笔记（不设 project_id），并写入 note_projects 关联标签
-    4. 触发异步转换任务
+    3. 逐文件过统一安全闸门（压缩炸弹/PDF 页数/配额/笔记数，2026-11 审计 03-V1）
+    4. 为每个新文件创建笔记（不设 project_id），并写入 note_projects 关联标签
+    5. 触发异步转换任务
 
     Args:
         db: 异步数据库会话
@@ -290,7 +299,21 @@ async def scan_project_source(db: AsyncSession, project: Project, user_id: str) 
     prefix = inbox_prefix(user_id)
     files = list_source_files(prefix)
 
-    imported, skipped, unsupported = [], [], []
+    # 闸门用量基数（一次查询，循环内累加；2026-11 审计 03-V1）
+    settings = get_settings()
+    used_bytes = int(
+        (
+            await db.execute(select(func.coalesce(func.sum(Note.file_size), 0)).where(Note.user_id == user_id))
+        ).scalar_one()
+        or 0
+    )
+    existing_notes = int(
+        (await db.execute(select(func.count()).select_from(Note).where(Note.user_id == user_id))).scalar_one() or 0
+    )
+    quota_bytes = settings.max_storage_per_user_mb * 1024 * 1024
+    accepted_bytes = 0
+
+    imported, skipped, unsupported, rejected = [], [], [], []
     for rel_path, size in files:
         ext = "." + rel_path.rsplit(".", 1)[-1].lower() if "." in rel_path else ""
         if ext not in ALLOWED_EXTS:
@@ -306,9 +329,59 @@ async def scan_project_source(db: AsyncSession, project: Project, user_id: str) 
             skipped.append({"path": rel_path, "reason": "已导入"})
             continue
 
-        # 命名关联法则：md 名与 source 名同主干（仅扩展名不同）
         source_type = SourceType(EXT_TO_SOURCE_TYPE[ext])
 
+        # 安全闸门（2026-11 审计 03-V1）：扫描导入此前绕过统一上传闸门，
+        # 压缩炸弹/超页 PDF 可经手动投放到 source/ 目录直接入队，且不受
+        # 配额与笔记数上限约束。这里逐文件执行与 _do_upload（upload.py
+        # 两条 HTTP 入口的汇合点）相同的三道闸：archive/PDF 页数 → 配额
+        # → 笔记数。与单文件上传的 AppError 语义不同，扫描是批量入口，
+        # 单个文件被拒只记录原因、不中断整批。
+        reject_reason: Optional[str] = None
+        local_path = None
+        try:
+            local_path = resolve_local_path(settings.minio_bucket_original, object_name)
+            if not local_path.exists():
+                # MinIO 模式：对象不在本地盘，无法做内容级检查（如实降级并留痕）
+                local_path = None
+                logger.warning("扫描导入：对象不在本地盘，跳过内容级闸门检查: %s", object_name)
+        except ValueError as exc:
+            reject_reason = f"文件路径不合法: {exc}"
+
+        if reject_reason is None and local_path is not None:
+            pages = None
+            if source_type == SourceType.pdf:
+                try:
+                    pages = pdf_crop.get_pdf_page_count(str(local_path))
+                except Exception:  # noqa: BLE001 - 页数读不出时交给 check_pdf_pages 判空
+                    pages = None
+            reject_reason = validate_staged_file(
+                local_path,
+                ext,
+                source_type.value,
+                max_uncompressed_mb=settings.max_archive_uncompressed_mb,
+                max_compression_ratio=settings.max_archive_compression_ratio,
+                max_entries=settings.max_archive_entries,
+                max_pdf_pages=settings.max_pdf_pages,
+                pdf_page_count=pages,
+            )
+
+        if reject_reason is None and quota_bytes > 0:
+            if used_bytes + accepted_bytes + size > quota_bytes:
+                reject_reason = f"存储配额不足（配额 {settings.max_storage_per_user_mb}MB），已跳过"
+        if (
+            reject_reason is None
+            and settings.max_notes_per_user > 0
+            and existing_notes + len(imported) >= settings.max_notes_per_user
+        ):
+            reject_reason = f"笔记数量已达上限（{settings.max_notes_per_user}），停止导入"
+
+        if reject_reason:
+            logger.warning("扫描导入闸门未通过: path=%s, reason=%s", rel_path, reject_reason)
+            rejected.append({"path": rel_path, "reason": reject_reason})
+            continue
+
+        # 命名关联法则：md 名与 source 名同主干（仅扩展名不同）
         note = Note(
             id=str(uuid.uuid4()),
             user_id=user_id,
@@ -356,6 +429,7 @@ async def scan_project_source(db: AsyncSession, project: Project, user_id: str) 
                 "path": rel_path,
             }
         )
+        accepted_bytes += size
         logger.info("扫描导入: user_id=%s, project_id=%s, path=%s, note_id=%s", user_id, project.id, rel_path, note.id)
 
     return {
@@ -365,9 +439,11 @@ async def scan_project_source(db: AsyncSession, project: Project, user_id: str) 
         "imported": len(imported),
         "skipped": len(skipped),
         "unsupported": len(unsupported),
+        "rejected": len(rejected),
         "imported_notes": imported,
         "skipped_details": skipped,
         "unsupported_details": unsupported,
+        "rejected_details": rejected,
     }
 
 

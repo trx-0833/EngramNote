@@ -325,7 +325,7 @@ README 首页有**可验证的错误陈述**，且**没有任何截图**。
 ### 2.7 许可证署名的法律细节
 
 `LICENSE:3` 写的是 `Copyright (c) 2026 EngramNote Contributors`，
-但 150 个提交**只有一位作者**（`trx-0833 <3162323563@qq.com>`），
+但 150 个提交**只有一位作者**（`trx-0833 <<EMAIL>>`），
 且仓库里**没有** `AUTHORS` / `CONTRIBUTORS` 文件。
 
 **影响**：MIT 的署名行需要指向真实的著作权人；"Contributors"在没有贡献者的情况下
@@ -896,11 +896,11 @@ python -c "import json,urllib.request;print(json.load(urllib.request.urlopen(url
 python _ref/fetch_snapshot.py            # → _ref/snapshot/EngramNote-main
 
 # 逐文件比对（已跟踪文件 vs 快照）
-git -C D:/engramnote ls-files > _ref/local-tracked.txt
+git -C <REPO> ls-files > _ref/local-tracked.txt
 python _ref/compare.py                   # → _ref/compare-report.txt
 
 # 本地 vs HEAD
-git -C D:/engramnote diff HEAD --stat    # 空 = 一致
+git -C <REPO> diff HEAD --stat    # 空 = 一致
 ```
 
 **未做/未取到的**：远端 issue/PR 数为 0（尚未开放讨论）；

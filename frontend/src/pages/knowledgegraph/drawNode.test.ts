@@ -114,20 +114,53 @@ function usedRichDetail(ctx: ReturnType<typeof makeCtx>) {
   };
 }
 
-describe('小图：行为与改动前逐字一致（lowDetail = false）', () => {
-  it('普通节点仍然建渐变、仍然设阴影', () => {
+describe('C5（2026-11-20 主人拍板关掉默认发光）：所有图都是廉价光晕', () => {
+  it('★ 普通节点：不建渐变、不设阴影——小图也一样（消融数据 -33% 帧成本）', () => {
     const ctx = makeCtx();
     drawGraphNode(makeNode(), ctx, 1, makeState({ lowDetail: false }));
 
     const used = usedRichDetail(ctx);
+    expect(used.gradient).toBe(false);
+    expect(used.shadow).toBe(false);
+  });
+
+  it('廉价光晕仍然画出来（不是"什么都不画"）', () => {
+    const ctx = makeCtx();
+    drawGraphNode(makeNode(), ctx, 1, makeState({ lowDetail: false }));
+
+    expect(ctx.fill.mock.calls.length).toBeGreaterThanOrEqual(2);
+  });
+
+  it('★ 枢纽节点（度 >= 3）仍然走昂贵路径——层次感保留', () => {
+    const ctx = makeCtx();
+    drawGraphNode(makeNode({ relation_count: 5 }), ctx, 1, makeState({ lowDetail: false }));
+
+    const used = usedRichDetail(ctx);
     expect(used.gradient).toBe(true);
     expect(used.shadow).toBe(true);
-    // 阴影参数是改动前那一组，逐字保留
     expect(ctx.shadowBlur).toBe(8);
+  });
+
+  it('★ 选中的普通节点仍然走昂贵路径——交互反馈不消失', () => {
+    const node = makeNode({ relation_count: 0 });
+    const ctx = makeCtx();
+    drawGraphNode(node, ctx, 1, makeState({ lowDetail: false, selectedNode: node }));
+
+    const used = usedRichDetail(ctx);
+    expect(used.gradient).toBe(true);
+    expect(used.shadow).toBe(true);
+  });
+
+  it('悬停的普通节点同样保留昂贵路径', () => {
+    const node = makeNode({ relation_count: 0 });
+    const ctx = makeCtx();
+    drawGraphNode(node, ctx, 1, makeState({ lowDetail: false, hoverNode: node }));
+
+    expect(usedRichDetail(ctx).shadow).toBe(true);
   });
 });
 
-describe('大图降级（lowDetail = true）', () => {
+describe('大图降级（lowDetail = true）——C5 之后与小图同一条路径', () => {
   it('★ 普通节点：不建渐变、不设阴影 —— 这是省下来的那 14.6 ms/帧', () => {
     const ctx = makeCtx();
     drawGraphNode(makeNode({ relation_count: 0 }), ctx, 1, makeState({ lowDetail: true }));

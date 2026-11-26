@@ -9,7 +9,7 @@
 
 document:
   # 解析档位：flash / basic / standard / advanced
-  #   实测（拉哇变电站主变运行技术标准.pdf 前 2 页，无 CUDA 机器）：
+  #   实测（示例变电站主变运行技术标准.pdf 前 2 页，无 CUDA 机器）：
   #     flash     8.5s   —— 最快，但会把多行内容并进标题，不适合入库
   #     basic    23.9s   —— 与 standard 产物逐字节相同
   #     standard 43.9s   —— 含 VLM，复杂版面/扫描件更稳（默认）

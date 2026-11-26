@@ -74,9 +74,14 @@ class NotificationService:
         now_plus_1h = now + timedelta(hours=1)
 
         # 到期题目数（next_review_at <= now 或为 None；回收站笔记的题目不计入）
+        # B1 影子机制（2026-11 AI 审计 A-06）：影子题不算。它与复习页 `/due` 必须
+        # 同口径 —— 否则"提醒里有 12 道、点进去只有 9 道"，用户会以为丢了题。
         due_count_result = await db.execute(
-            select(func.count()).select_from(QuizItem).where(
+            select(func.count())
+            .select_from(QuizItem)
+            .where(
                 QuizItem.user_id == user_id,
+                QuizItem.is_shadow.is_(False),
                 (QuizItem.next_review_at <= now) | (QuizItem.next_review_at.is_(None)),
                 Note.not_trashed(QuizItem.note_id),
             )
@@ -85,8 +90,11 @@ class NotificationService:
 
         # 1 小时内到期题目数（next_review_at BETWEEN now AND now+1h）
         due_in_1h_count_result = await db.execute(
-            select(func.count()).select_from(QuizItem).where(
+            select(func.count())
+            .select_from(QuizItem)
+            .where(
                 QuizItem.user_id == user_id,
+                QuizItem.is_shadow.is_(False),
                 QuizItem.next_review_at >= now,
                 QuizItem.next_review_at <= now_plus_1h,
                 Note.not_trashed(QuizItem.note_id),
@@ -96,7 +104,9 @@ class NotificationService:
 
         # 薄弱点数（掌握度 < 60 的知识卡片；回收站笔记的卡片不计入）
         weak_point_count_result = await db.execute(
-            select(func.count()).select_from(KnowledgeCard).where(
+            select(func.count())
+            .select_from(KnowledgeCard)
+            .where(
                 KnowledgeCard.user_id == user_id,
                 KnowledgeCard.mastery_level < 60,
                 Note.not_trashed(KnowledgeCard.note_id),
@@ -197,9 +207,7 @@ class NotificationService:
             )
             return True
         except Exception as e:
-            logger.error(
-                f"复习提醒邮件发送失败: user={user_id[:8]}, email={user_email}, error={e}"
-            )
+            logger.error(f"复习提醒邮件发送失败: user={user_id[:8]}, email={user_email}, error={e}")
             return False
 
     async def _get_top_weak_points(
@@ -277,7 +285,10 @@ class NotificationService:
         msg.attach(MIMEText(text_body, "plain", "utf-8"))
         msg.attach(MIMEText(html_body, "html", "utf-8"))
 
-        with smtplib.SMTP(host, port) as server:
+        # 2026-11 审计 06-m21：必须带超时——smtplib 默认无限阻塞，
+        # asyncio.to_thread 只保住事件循环不保任务；solo pool 下被硬杀
+        # 会阻塞整个队列（celery_app 的 task_time_limit 注释自认了这一点）。
+        with smtplib.SMTP(host, port, timeout=30) as server:
             if use_tls:
                 server.starttls()
             server.login(user, password)
@@ -320,14 +331,14 @@ class NotificationService:
             )
 
         return (
-            '<!DOCTYPE html>\n'
+            "<!DOCTYPE html>\n"
             '<html lang="zh-CN">\n'
             '<head><meta charset="utf-8"><title>EngramNote 复习提醒</title></head>\n'
             '<body style="margin:0;padding:0;background:#f5f7fa;font-family:-apple-system,'
             "BlinkMacSystemFont,'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif;\">\n"
             '<table role="presentation" cellpadding="0" cellspacing="0" width="100%" '
             'style="background:#f5f7fa;padding:24px 0;">\n'
-            "  <tr><td align=\"center\">\n"
+            '  <tr><td align="center">\n'
             '    <table role="presentation" cellpadding="0" cellspacing="0" width="600" '
             'style="background:#ffffff;border-radius:8px;overflow:hidden;'
             'box-shadow:0 2px 8px rgba(0,0,0,0.06);">\n'

@@ -34,7 +34,7 @@ from app.main import _log_security_posture, app
 from app.middleware.error_handler import ErrorHandlerMiddleware
 
 LEAKY = (
-    "cannot open D:\\engramnote\\backend\\data\\storage\\u1\\x.pdf: invalid header; "
+    "cannot open <REPO>\\backend\\data\\storage\\u1\\x.pdf: invalid header; "
     "sqlite3.OperationalError: no such table: knowledge_cards"
 )
 
@@ -52,13 +52,15 @@ class TestNoInternalDetailLeak:
         from app.models.user import User
 
         monkeypatch.setattr(
-            upload_mod.pdf_crop, "get_pdf_page_count",
+            upload_mod.pdf_crop,
+            "get_pdf_page_count",
             lambda *a, **k: (_ for _ in ()).throw(ValueError(LEAKY)),
         )
 
         # 真的构造一个带 PDF 魔数的上传（内容签名校验要求前几字节是 %PDF）
         upload = upload_mod.UploadFile(
-            filename="x.pdf", file=io.BytesIO(b"%PDF-1.7\n%%EOF\n"),
+            filename="x.pdf",
+            file=io.BytesIO(b"%PDF-1.7\n%%EOF\n"),
         )
         user = User(id="u-leak", email="leak@e.com", username="leak", hashed_password="x")
 
@@ -110,7 +112,10 @@ class TestSecurityPosture:
         from app.config import Settings
 
         prod = Settings(
-            app_env="prod", jwt_secret_key="k", deepseek_api_key="k", glm_api_key="k",
+            app_env="prod",
+            jwt_secret_key="k",
+            deepseek_api_key="k",
+            glm_api_key="k",
         )
         monkeypatch.setattr(config_mod, "get_settings", lambda: prod)
         with caplog.at_level(logging.INFO):
@@ -126,7 +131,10 @@ class TestSecurityPosture:
         from app.config import Settings
 
         dev = Settings(
-            app_env="dev", jwt_secret_key="k", deepseek_api_key="k", glm_api_key="k",
+            app_env="dev",
+            jwt_secret_key="k",
+            deepseek_api_key="k",
+            glm_api_key="k",
         )
         monkeypatch.setattr(config_mod, "get_settings", lambda: dev)
         with caplog.at_level(logging.WARNING):
@@ -140,8 +148,11 @@ class TestSecurityPosture:
         from app.config import Settings
 
         prod = Settings(
-            app_env="prod", log_sql=True, jwt_secret_key="k",
-            deepseek_api_key="k", glm_api_key="k",
+            app_env="prod",
+            log_sql=True,
+            jwt_secret_key="k",
+            deepseek_api_key="k",
+            glm_api_key="k",
         )
         monkeypatch.setattr(config_mod, "get_settings", lambda: prod)
         with caplog.at_level(logging.WARNING):

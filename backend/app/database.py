@@ -266,6 +266,10 @@ async def init_db():
     1. create_all() —— 只创建不存在的表，不触碰已有表
     2. _migrate_sqlite() —— 补加缺失的列 / 防御性建表 / 只读孤儿检查（仅报告）
 
+    外加一件"派生索引的补齐"：`_migrate_sqlite` 回填了 `chunks.grams` 时，
+    在本函数里紧接着 rebuild `chunks_fts`（2026-11-23 任务 C）。顺序不能换：
+    虚拟表要先由 `_ensure_fts_index` 建出来，rebuild 才有对象可重建。
+
     **破坏性 schema 变更（重建悬挂引用表）与破坏性数据清理（全局关系去重）
     已移出启动路径**，改为需显式设置 ENGRAMNOTE_ALLOW_DESTRUCTIVE_MIGRATION=1
     才执行（见 _destructive_migration_allowed 与 _rebuild_dangling_tables）。
@@ -288,20 +292,30 @@ async def init_db():
         await conn.run_sync(Base.metadata.create_all)
 
         # 对 SQLite：检查并补充已有表缺失的列（只加不删，安全）
+        #
+        # 返回值 = 本次回填了多少行 `chunks.grams`（0 = 没补，下面的倒排不用重建）
+        grams_backfilled = 0
         if _sqlite():
-            await _migrate_sqlite(conn)
+            grams_backfilled = await _migrate_sqlite(conn)
 
         # FTS5 全文索引（阶段 2.5′）：虚拟表不在 Base.metadata 里，
         # 需单独创建。放在这里而不是 `_migrate_sqlite` 内部，是因为它
         # **不是列迁移**，且要能独立于列迁移被理解与测试。
         if _sqlite():
-            await _ensure_fts_index(conn)
+            fts_created = await _ensure_fts_index(conn)
+            # 「只回填 grams、不重建倒排」是这条链上最安静的坏状态
+            # （2026-11-23 任务 C）：`grams` 有值、`--verify` 全绿、FTS 搜不到。
+            # 因此回填过的行必须让倒排跟上 —— 但**只在真的回填了行时**才做，
+            # 否则每个进程启动都全量 rebuild，启动耗时会随库大小退化。
+            # 虚拟表是本次新建的（`fts_created`）则它的创建分支已经 rebuild 过。
+            if grams_backfilled and not fts_created:
+                await _rebuild_fts_after_grams_backfill(conn, grams_backfilled)
 
     # 清理两阶段上传遗留的超时临时目录（与 DB 后端无关，启动时兜底执行）
     cleanup_stale_uploads()
 
 
-async def _ensure_fts_index(conn) -> None:
+async def _ensure_fts_index(conn) -> bool:
     """创建 FTS5 全文索引虚拟表（阶段 2.5′，幂等）
 
     ## 设计要点
@@ -327,8 +341,17 @@ async def _ensure_fts_index(conn) -> None:
 
     FTS5 是编译期选项，精简的 SQLite 构建可能没有。此时**不报错**，
     只记一条 warning：词法检索会退化为 Python BM25，而不是整体不可用。
+
+    Returns:
+        `True` = 本次**新建**了虚拟表（因此已经 rebuild 过一次倒排）；
+        `False` = 表已存在（**没有** rebuild —— 稳态下由写入路径增量维护）。
+
+        调用方（`init_db`）用这个返回值避免重复 rebuild：本次新建时倒排已经是
+        全量重建过的，再 rebuild 一次纯属白烧。
     """
     from sqlalchemy import text as _text
+
+    created = {"value": False}
 
     def _create(sync_conn):
         try:
@@ -366,10 +389,66 @@ async def _ensure_fts_index(conn) -> None:
             # 那只写倒排索引、不认内容表，查询会返回 0 条（实测踩到）。
             if not table_existed:
                 sync_conn.execute(_text("INSERT INTO chunks_fts(chunks_fts) VALUES('rebuild')"))
+                created["value"] = True
         except Exception as exc:  # pragma: no cover - 取决于 SQLite 构建
             logger.warning("FTS5 不可用或索引重建失败，词法检索将退化为 Python BM25: %s", exc)
 
     await conn.run_sync(_create)
+    return created["value"]
+
+
+async def _rebuild_fts_after_grams_backfill(conn, rows: int) -> None:
+    """`grams` 回填之后重建 `chunks_fts` 倒排（2026-11-23 任务 C）
+
+    ## 为什么必须有这一步
+
+    `chunks_fts` 是**外部内容表**（`content='chunks'`）：它自己只存倒排，
+    正文字段按列名从 `chunks` 读。所以"往 `chunks.grams` 里补值"**不会**
+    自动出现在倒排里 —— 必须显式 `rebuild`。
+
+    改造前的形态是**只回填、不 rebuild**（而且只在虚拟表新建时 rebuild），
+    于是"回填看起来修好了、倒排其实没更新"：
+
+        grams 有值 ✓   FTS 搜不到 ✗   `--verify` 全绿 ✓   没有任何报错
+
+    这正是"先 init_db 再查空 grams 永远绿"的根因（复审 D-01 的连带发现）。
+
+    ## 为什么只在**实际回填了行**时 rebuild
+
+    `init_db()` 在每个进程启动时都跑（API + worker + beat，还有上百个测试临时库）。
+    无条件 rebuild 会让启动耗时随库大小线性增长，而稳态下倒排由
+    `chunk_service.index_note_chunks` 增量维护，不需要在这里全量重建。
+    没有回填 = 倒排没有被这次迁移改动的理由 ⇒ 一次都不执行。
+
+    Args:
+        conn: 异步连接（engine.begin() 上下文中的连接）
+        rows: 本次回填的 `grams` 行数（> 0 才会调到这里）
+    """
+    import time as _time
+
+    from sqlalchemy import text as _text
+
+    def _rebuild(sync_conn):
+        started = _time.perf_counter()
+        try:
+            exists = sync_conn.execute(
+                _text("SELECT 1 FROM sqlite_master WHERE type='table' AND name='chunks_fts'")
+            ).fetchone()
+            if not exists:
+                # FTS5 不可用（虚拟表没建起来）⇒ 词法检索已在退化状态，
+                # 这里没有可重建的对象。不是新问题，不逐进程刷 warning。
+                logger.debug("chunks_fts 不存在，跳过倒排重建（FTS5 不可用）")
+                return
+            sync_conn.execute(_text("INSERT INTO chunks_fts(chunks_fts) VALUES('rebuild')"))
+            logger.info(
+                "SQLite 迁移: 回填 %d 行 grams 后已重建 chunks_fts 倒排（%.0f ms）",
+                rows,
+                (_time.perf_counter() - started) * 1000,
+            )
+        except Exception as exc:  # pragma: no cover - 取决于 SQLite 构建
+            logger.warning("重建 chunks_fts 倒排失败（词法检索仍是旧索引）: %s", exc)
+
+    await conn.run_sync(_rebuild)
 
 
 def _bigrams_for_migration(text_value: str) -> str:
@@ -433,18 +512,33 @@ def cleanup_stale_uploads(max_age_hours: int = 24) -> None:
         logger.info("临时上传清理: 删除 %d 个超时目录", cleaned)
 
 
-async def _migrate_sqlite(conn):
+async def _migrate_sqlite(conn) -> int:
     """
     SQLite 简易迁移：检查并添加已有表缺失的列
 
     create_all() 只创建不存在的表，不会对已有表做 ALTER TABLE。
-    此函数检查模型定义的列与实际表的列差异，自动添加缺失列。
-    仅适用于开发环境的简易迁移，生产环境应使用 Alembic。
+    此函数检查模型定义的列与实际表的列差并，自动添加缺失列。
+
+    2026-11 起（审计 01-M1/06-M3 拍板，主人批准）本函数与 create_all 是
+    **唯一** schema 权威：任何环境的启动路径都走它们；alembic 已退役为
+    一次性升级通道（见 docs/audit-2026-11-action-plan.md A14）。
 
     Args:
         conn: 异步数据库连接（engine.begin() 上下文中的连接）
+
+    Returns:
+        本次**实际回填**的 `chunks.grams` 行数（0 = 什么都没补）。
+
+        为什么要把它返回出去（2026-11-23 任务 C）：回填 `grams` 只改了内容表的
+        那一列，而 `chunks_fts` 是**外部内容表**的倒排索引 —— 不回填之后 rebuild，
+        倒排仍是旧的。症状是"看起来修好了"：`grams` 有值、`--verify` 全绿、
+        `chunks_fts` 却搜不到任何词。rebuild 必须发生在 `_ensure_fts_index()`
+        之后（虚拟表此刻才可能存在），所以计数要传出去，不能在函数内部就地 rebuild。
     """
     from sqlalchemy import inspect, text
+
+    #: `_do_migrate` 在 `run_sync` 里跑，返回值传不出来 —— 用这个盒子带出来
+    outcome = {"grams_backfilled": 0}
 
     def _do_migrate(sync_conn):
         inspector = inspect(sync_conn)
@@ -464,8 +558,10 @@ async def _migrate_sqlite(conn):
         # 设置表扩展（对应 Alembic 015，2026-11-05）
         #
         # 只对**已存在**的表补列；新库由 create_all 直接建出完整列。
-        # 这里不加 CHECK（SQLite 的 ALTER TABLE 不支持 ADD CONSTRAINT），
-        # 新库的 CHECK 由模型建表时带上，生产库由 Alembic 015 负责。
+        # 这里不加 CHECK（SQLite 的 ALTER TABLE 不支持 ADD CONSTRAINT）。
+        # 新库的 CHECK 由模型建表时带上；**老库不补**——015 迁移实际也没写
+        # CHECK（旧注释曾谎称它负责），为四条约束重建整表不值得，列为已知
+        # 差异登记在 docs/audit-2026-11-action-plan.md（01-M1）。
         if "user_settings" in table_names:
             setting_columns = {col["name"] for col in inspector.get_columns("user_settings")}
             setting_ddl = {
@@ -762,6 +858,19 @@ async def _migrate_sqlite(conn):
                 except Exception:
                     # 索引已存在时忽略
                     pass
+            if "is_shadow" not in existing_columns:
+                # C4（2026-11-20）：重跑理解的影子模式——新卡带标记生成，
+                # 成功后转正，失败只删影子。默认 0（False）：既有卡片全部
+                # 是"真卡"，行为不变。
+                sync_conn.execute(text("ALTER TABLE knowledge_cards ADD COLUMN is_shadow BOOLEAN DEFAULT 0 NOT NULL"))
+                logger.info("SQLite 迁移: 已为 knowledge_cards 表添加 is_shadow 列")
+                try:
+                    sync_conn.execute(
+                        text("CREATE INDEX IF NOT EXISTS ix_knowledge_cards_is_shadow ON knowledge_cards (is_shadow)")
+                    )
+                    logger.info("SQLite 迁移: 已为 knowledge_cards.is_shadow 创建索引")
+                except Exception:
+                    pass
 
         # 邮件提醒用户级开关与去重记录（对应 Alembic 010）
         if "users" in table_names:
@@ -1025,16 +1134,90 @@ async def _migrate_sqlite(conn):
                 # nullable：未命中时是"没有节省量"（NULL），不是 0
                 sync_conn.execute(text("ALTER TABLE llm_calls ADD COLUMN saved_tokens INTEGER"))
                 logger.info("SQLite 迁移: 已为 llm_calls 表添加 saved_tokens 列")
+            if "prompt_version" not in call_cols:
+                # 2026-11 AI 审计 A4：账本按提示词版本归因。
+                #
+                # 为什么必须加在 `llm_calls` 上而不是只靠内容表的 `prompt_version`：
+                # 内容表的列只能回答"这批卡是哪版产的"，回答不了"**这一版花了多少
+                # 钱**"——后者要按调用聚。而 `llm_cache` 的键不含 `prompt_version`
+                # （见 `llm_cache_service.cache_key`），所以只改文本不改版本号时
+                # 两次调用会共享缓存，账本要是也没有版本列，就永远查不出这种混淆。
+                #
+                # 刻意不回填历史行（NULL = 未知），与上面 `knowledge_cards` /
+                # `quiz_items` 同一条原则：填 "1" 会让未知行伪装成第一版。
+                sync_conn.execute(text("ALTER TABLE llm_calls ADD COLUMN prompt_version VARCHAR(32)"))
+                logger.info("SQLite 迁移: 已为 llm_calls 表添加 prompt_version 列")
+
+        # ---- llm_cache 表迁移（2026-11 AI 审计 A4 / P1-8）----
+        #
+        # 两个缺口，都是"命中即丢信息"：
+        # 1. **`scene`**：**改造前**命中一律记 `scene="cache_hit"`（`gateway.py`），
+        #    于是真库 1138 行喝不上任何场景 —— 排查"这条缓存是谁的"时无解。
+        #    （A4 已改掉那个写法：现在命中行保留原 scene，命中与否用 `cached` 列
+        #    表达。本列仍然有用：漏传 scene 的调用可以从缓存行反查出场景。）
+        # 2. **`prompt_version`**：缓存键是 messages 的 sha256，**不含版本号**。
+        #    "只改版本号不改文本"会共享缓存（正确，因为输入没变），但也意味着
+        #    不记版本就看不出这次命中来自哪一版 —— 做 A/B 对照时会静默失真。
+        #
+        # 两列都可空、不回填：本列引入之前的缓存行属于哪个场景/版本已无从得知。
+        if "llm_cache" in table_names:
+            cache_cols = {c["name"] for c in inspector.get_columns("llm_cache")}
+            if "scene" not in cache_cols:
+                sync_conn.execute(text("ALTER TABLE llm_cache ADD COLUMN scene VARCHAR(64)"))
+                logger.info("SQLite 迁移: 已为 llm_cache 表添加 scene 列")
+            if "prompt_version" not in cache_cols:
+                sync_conn.execute(text("ALTER TABLE llm_cache ADD COLUMN prompt_version VARCHAR(32)"))
+                logger.info("SQLite 迁移: 已为 llm_cache 表添加 prompt_version 列")
+
+        # ---- quiz_items 影子机制（2026-11 AI 审计 B1）----
+        #
+        # 卡片侧重跑早有影子保护（`shadow_promotion`，按 `content_hash` 保留被确认
+        # 内容的复习记录），**题目侧没有** —— 而 `understand_tasks` 的"重新生成题目"
+        # 会无条件删 `QuizItem` + `ReviewLog`，真库 243 条复习历史一次性丢光。
+        #
+        # 这两列就是把卡片侧那套搬到题目侧所需的全部 schema：
+        # - `is_shadow`：新题先生成成影子，成功后单事务转正（失败只删影子、保旧题）
+        # - `content_hash`：转正时按内容指纹判断"这题还是不是同一题"，
+        #   同内容保留复习记录，否则删旧题并**同事务**删 `ReviewState(quiz)`
+        #
+        # `is_shadow` 用 NOT NULL DEFAULT 0：历史行全是"非影子"（语义明确，不用回填）。
+        # `content_hash` 可空：历史行没有指纹，转正时按"内容不同"处理（保守）。
+        if "quiz_items" in table_names:
+            quiz_cols = {c["name"] for c in inspector.get_columns("quiz_items")}
+            if "is_shadow" not in quiz_cols:
+                sync_conn.execute(text("ALTER TABLE quiz_items ADD COLUMN is_shadow BOOLEAN NOT NULL DEFAULT 0"))
+                logger.info("SQLite 迁移: 已为 quiz_items 表添加 is_shadow 列")
+            if "content_hash" not in quiz_cols:
+                sync_conn.execute(text("ALTER TABLE quiz_items ADD COLUMN content_hash VARCHAR(32)"))
+                logger.info("SQLite 迁移: 已为 quiz_items 表添加 content_hash 列")
+
+        # ---- note_versions 清洗规则版本戳（2026-11 AI 审计 C2）----
+        #
+        # 为什么必须有这一列才允许重跑存量：`version_service` 的 `auto_clean`
+        # 只保留最近 10 个快照，而当前清洗规则**在变**（C1 刚改了三处）。没有
+        # 版本戳时，"这 37 篇产物是哪套规则产的"无从判断，重跑等于**不可追溯的
+        # 覆盖**——回滚时不知道回滚到哪一版。
+        #
+        # 可空、不回填：本列引入之前的快照不知道是哪套规则产的（NULL = 未知）。
+        if "note_versions" in table_names:
+            ver_cols = {c["name"] for c in inspector.get_columns("note_versions")}
+            if "clean_rules_version" not in ver_cols:
+                sync_conn.execute(text("ALTER TABLE note_versions ADD COLUMN clean_rules_version VARCHAR(32)"))
+                logger.info("SQLite 迁移: 已为 note_versions 表添加 clean_rules_version 列")
 
         # ---- qa_turns 表迁移（B2 / B4，round9 minor-11）----
         # 原先这段在 `if "chunks" in table_names:` 里 —— 库里没有 chunks 表时这两列
         # 永远不会被加，而代码已经在读 `turn.feedback`。迁移不能挂在别的表的存在性上。
         if "qa_turns" in table_names:
             qa_turn_cols = {row[1] for row in sync_conn.execute(text("PRAGMA table_info(qa_turns)"))}
-            # 两列都可空、旧行不回填 —— 回退方式 = 保留列不读（AGENTS §2）
+            # 三列都可空、旧行不回填 —— 回退方式 = 保留列不读（AGENTS §2）
             for col, ddl in (
                 ("feedback", "ALTER TABLE qa_turns ADD COLUMN feedback VARCHAR(16)"),
                 ("scope_json", "ALTER TABLE qa_turns ADD COLUMN scope_json TEXT"),
+                # A2（2026-11-22）：引用审计（coverage / invalid_refs / cited_count /
+                # source_count）。JSON 文本，形状见 `models/qa_history.QATurn.citation_audit`。
+                # 旧行保持 NULL = "本列引入之前无法判定"，不是"没有引用"。
+                ("citation_audit", "ALTER TABLE qa_turns ADD COLUMN citation_audit TEXT"),
             ):
                 if col not in qa_turn_cols:
                     sync_conn.execute(text(ddl))
@@ -1070,6 +1253,15 @@ async def _migrate_sqlite(conn):
             # 幂等：只处理 grams 为空的行。切词在 Python 侧完成 ——
             # SQL 里做相邻字符滑窗既不可读也易错，而这里是**一次性回填**，
             # 不在热路径上（chunks 只在清洗完成时重建）。
+            #
+            # ⚠️ 只回填 `grams` **不够**（2026-11-23 任务 C）：`chunks_fts` 是
+            # 外部内容表（`content='chunks'`），倒排索引是**独立**的一份数据。
+            # 只把 `grams` 补上有两个后果：
+            #   ① 倒排仍是旧的 ⇒ 搜不到新补的这批词；
+            #   ② 而且看不出坏了 —— `grams` 有值、`--verify` 全绿、`SELECT ...
+            #      FROM chunks_fts WHERE grams MATCH ...` 却返回 0 条。
+            # 回填的行数因此要交给 `init_db()`，由它在虚拟表建好之后 rebuild
+            # （顺序原因见本函数 docstring 的 Returns）。
             try:
                 pending = sync_conn.execute(
                     text("SELECT rowid, content FROM chunks WHERE grams IS NULL OR grams = '' LIMIT 5000")
@@ -1079,9 +1271,28 @@ async def _migrate_sqlite(conn):
                         text("UPDATE chunks SET grams = :g WHERE rowid = :r"),
                         [{"g": _bigrams_for_migration(row[1] or ""), "r": row[0]} for row in pending],
                     )
-                    logger.info("SQLite 迁移: 已回填 %d 条 chunks.grams", len(pending))
+                    outcome["grams_backfilled"] = len(pending)
+                    logger.info("SQLite 迁移: 已回填 %d 条 chunks.grams（稍后重建 chunks_fts 倒排）", len(pending))
             except Exception as exc:
                 logger.warning("回填 chunks.grams 失败（不影响启动）: %s", exc)
+
+        # ---- task_runs.metadata：任务级账本（2026-11-23，AI 审计 §14.3 缺陷 3）----
+        #
+        # `shortfall` 此前唯一落点是 `quiz_items.metadata`（逐行），任务表里
+        # 15 条出题任务全 `succeeded`、`error` 为空 ⇒ 从任务表看不出任何"填不满"，
+        # 28 个批次只能靠 `(note_id, batch)` 从行上重拼。现在批次摘要写这一列。
+        #
+        # ⚠️ 双路径必须**逐列等价**（本仓已因这一点踩过坑：`quiz_items.is_shadow`
+        # 老库 `NOT NULL DEFAULT 0` / 全新库 `NOT NULL` 无默认 ⇒ 裸 INSERT 在开发库炸、
+        # 在生产库成功）。这里刻意**不加** DEFAULT / NOT NULL，与 ORM 侧
+        # `mapped_column("metadata", JSON, nullable=True)` 完全一致 ——
+        # `create_all` 建的 `type=JSON, notnull=0, dflt=None` 与本 DDL 逐列相同，
+        # 由 `tests/test_understand_tasks.py` 的"两条路等价"用例钉住。
+        if "task_runs" in table_names:
+            task_run_cols = {c["name"] for c in inspector.get_columns("task_runs")}
+            if "metadata" not in task_run_cols:
+                sync_conn.execute(text("ALTER TABLE task_runs ADD COLUMN metadata JSON"))
+                logger.info("SQLite 迁移: 已为 task_runs 表添加 metadata 列")
 
         # ---- 孤儿数据检查（只报告，不删除）----
         # 历史上此处会无条件 DELETE 孤儿行。两个问题：
@@ -1264,6 +1475,7 @@ async def _migrate_sqlite(conn):
                 logger.error("创建 card_relations 唯一索引失败（重复关系防护未生效，请人工处理）: %s", e)
 
     await conn.run_sync(_do_migrate)
+    return int(outcome["grams_backfilled"])
 
 
 def _acquire_schema_lock(lock_handle) -> None:
@@ -1392,7 +1604,8 @@ async def _rebuild_dangling_tables() -> None:
 
     def _column_probe(conn, table: str, probe_col: str, kind: str) -> bool:
         """探测该表是否为旧 schema（True = 需要重建）"""
-        rows = list(conn.execute(f"PRAGMA table_info({table})"))
+        # PRAGMA 不接受绑定参数；table 来自硬编码表名清单，非用户输入
+        rows = list(conn.execute(f"PRAGMA table_info({table})"))  # nosemgrep
         if not rows:
             return False
         if kind == "notnull":
@@ -1471,20 +1684,27 @@ async def _rebuild_dangling_tables() -> None:
                         create_ddl = create_ddl.replace(f"CREATE TABLE {table_name}", f'CREATE TABLE "{temp_name}"', 1)
 
                         col_list = ", ".join(f'"{c.name}"' for c in table.columns)
-                        raw.execute(f'DROP TABLE IF EXISTS "{temp_name}"')
+                        # DDL 不接受绑定参数；temp_name/table_name 来自 SQLAlchemy metadata，非用户输入
+                        raw.execute(f'DROP TABLE IF EXISTS "{temp_name}"')  # nosemgrep
                         raw.execute(create_ddl)
                         # 自增列**不拷贝**：交给 SQLite 重新分配（见 REGENERATED_COLUMNS）
                         skip = set(REGENERATED_COLUMNS.get(table_name, ()))
                         copy_cols = [c.name for c in table.columns if c.name not in skip]
                         if skip:
                             copy_list = ", ".join(f'"{n}"' for n in copy_cols)
-                            raw.execute(
+                            # 表/列名来自 metadata，非用户输入；绑定参数只能绑值不能绑标识符
+                            raw.execute(  # nosemgrep
                                 f'INSERT INTO "{temp_name}" ({copy_list}) SELECT {copy_list} FROM "{table_name}"'
                             )
                         else:
-                            raw.execute(f'INSERT INTO "{temp_name}" ({col_list}) SELECT {col_list} FROM "{table_name}"')
-                        raw.execute(f'DROP TABLE "{table_name}"')
-                        raw.execute(f'ALTER TABLE "{temp_name}" RENAME TO "{table_name}"')
+                            # 同上，标识符不可参数化
+                            raw.execute(  # nosemgrep
+                                f'INSERT INTO "{temp_name}" ({col_list}) SELECT {col_list} FROM "{table_name}"'
+                            )
+                        # DDL + metadata 标识符
+                        raw.execute(f'DROP TABLE "{table_name}"')  # nosemgrep
+                        # DDL + metadata 标识符
+                        raw.execute(f'ALTER TABLE "{temp_name}" RENAME TO "{table_name}"')  # nosemgrep
                         # 旧索引随 DROP TABLE 消失，按 metadata 重建
                         for idx in table.indexes:
                             raw.execute(str(CreateIndex(idx).compile(dialect=sqlite_dialect.dialect())))

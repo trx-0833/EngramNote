@@ -1,3 +1,5 @@
+import logging
+
 from fastapi import APIRouter, Depends
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -20,6 +22,8 @@ from ..schemas.assessment import (
 )
 from ..services.assessment_service import AssessmentService
 from ..services.llm_service import LLMService
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter()
 
@@ -44,10 +48,22 @@ async def compare_assessment(
         )
         return result
     except Exception as e:
-        # 文案保持原样（str(e)）：本次迁移只加 error_code，不改用户可见内容。
-        # 注意这条出口把内部异常文本回给了客户端（计划里的 H5 项），
-        # 属于既有行为，改它会是行为变更，因此留给后续单独处理。
-        raise AppError(ASSESSMENT_COMPARE_FAILED, str(e), 500) from e
+        # 2026-11 审计 06-M7（计划 H5 收口）：内部异常文本（可含 SQL/路径/上游
+        # 报错）不再回显给客户端、绕 i18n 的问题一并修——固定文案进表
+        # （error_messages.py 的 ASSESSMENT_* 逐字一致）。
+        logger.error(
+            "笔记比对失败: user_id=%s, materials=%s, personal=%s, err=%s",
+            current_user.id,
+            request.material_note_ids,
+            request.personal_note_ids,
+            e,
+            exc_info=True,
+        )
+        raise AppError(
+            ASSESSMENT_COMPARE_FAILED,
+            "笔记比对失败，请稍后重试或减少所选笔记",
+            500,
+        ) from e
 
 
 @router.post("/generate-quiz", response_model=AssessmentResponse)
@@ -65,7 +81,8 @@ async def generate_quiz(
         )
         return result
     except Exception as e:
-        raise AppError(ASSESSMENT_QUIZ_GENERATE_FAILED, str(e), 500) from e
+        logger.error("开放性问题生成失败: user_id=%s, err=%s", current_user.id, e, exc_info=True)
+        raise AppError(ASSESSMENT_QUIZ_GENERATE_FAILED, "开放性问题生成失败，请稍后重试", 500) from e
 
 
 @router.post("/submit-answer", response_model=AssessmentResponse)
@@ -85,7 +102,14 @@ async def submit_answer(
     except ValueError as e:
         raise AppError(ASSESSMENT_ANSWER_REJECTED, str(e), 400) from e
     except Exception as e:
-        raise AppError(ASSESSMENT_ANSWER_FAILED, str(e), 500) from e
+        logger.error(
+            "答案评判失败: user_id=%s, assessment=%s, err=%s",
+            current_user.id,
+            request.assessment_id,
+            e,
+            exc_info=True,
+        )
+        raise AppError(ASSESSMENT_ANSWER_FAILED, "答案评判失败，请稍后重试", 500) from e
 
 
 @router.get("/history/{note_id}", response_model=list[AssessmentHistoryItem])

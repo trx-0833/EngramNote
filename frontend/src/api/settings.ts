@@ -28,3 +28,16 @@ export async function patchSettings(body: SettingsPatchBody): Promise<UserSettin
 export async function getSettingsUsage(): Promise<SettingsUsage> {
   return request<SettingsUsage>('/settings/usage');
 }
+
+/** 备份状态行（只读：最近成功备份 / 快照数与大小 / 保留策略） */
+export type BackupStatus = Schema<'BackupStatusResponse'>;
+/** 立即备份的返回（202：已触发，queued=入队 / completed=直连执行完成） */
+export type BackupNowResult = Schema<'BackupNowResponse'>;
+
+export async function getBackupStatus(): Promise<BackupStatus> {
+  return request<BackupStatus>('/settings/backup-status');
+}
+
+export async function triggerBackupNow(): Promise<BackupNowResult> {
+  return request<BackupNowResult>('/settings/backup-now', { method: 'POST' });
+}

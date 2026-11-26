@@ -383,7 +383,7 @@ export async function downloadRequest(
  * - `filename*=UTF-8''<percent-encoded>` —— 中文原样还原。
  *
  * 所以顺序必须是先 `filename*`：反过来的话，中文标题的笔记会下载成
- * `____.md`（实测：`"拉哇水电站运行规程学习"` 的 ASCII 回退是 10 个下划线）。
+ * `____.md`（实测：`"示例水电站运行规程学习"` 的 ASCII 回退是 10 个下划线）。
  *
  * ## 解析失败返回 `null` 而不是抛错
  *

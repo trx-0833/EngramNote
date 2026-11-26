@@ -969,7 +969,7 @@ write(
   [
     '## 怎么量的（配方见 `css-convention.md` §7 / 计划 §5 雷区 3）',
     '',
-    '1. `git worktree add --detach D:\\engramnote-cssprobe-head HEAD`（**只读 HEAD，不碰工作区** ——',
+    '1. `git worktree add --detach <REPO>-cssprobe-head HEAD`（**只读 HEAD，不碰工作区** ——',
     '   仓库里有并行 agent，`git stash` 会把别人的改动一起搅进来）+ `node_modules` junction，',
     '   在该工作树里起独立 dev server（4321）。',
     '   ⚠️ 必须给 worktree 一个**独立的 vite 缓存目录**（`cacheDir`）：与工作区共用一个',

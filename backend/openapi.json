@@ -519,6 +519,89 @@
         "title": "AssessmentScores",
         "type": "object"
       },
+      "BackupNowResponse": {
+        "description": "`POST /api/settings/backup-now`（202）：备份已触发\n\n- `mode=\"queued\"`：Celery broker 可达，任务已入队（`task_id` 为句柄）；\n  完成时间取决于 worker，前端应在稍后刷新状态行。\n- `mode=\"completed\"`：broker 不可达，回退为**请求内直连执行**，\n  `ok` 表明快照与完整性校验是否成功（失败时该端点直接抛错，不会\n  返回 `ok=false` —— 保留字段是为了让契约自解释）。",
+        "properties": {
+          "mode": {
+            "enum": [
+              "queued",
+              "completed"
+            ],
+            "title": "Mode",
+            "type": "string"
+          },
+          "ok": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ok"
+          },
+          "task_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Task Id"
+          }
+        },
+        "required": [
+          "mode"
+        ],
+        "title": "BackupNowResponse",
+        "type": "object"
+      },
+      "BackupStatusResponse": {
+        "description": "`GET /api/settings/backup-status`：只读的备份状态行\n\n- `last_success_at` 为**本地时间**的 ISO 字符串（快照目录名前缀\n  `%Y%m%d-%H%M%S` 的时间戳，与 `_verify.json` 的 `created_at` 同源）；\n  从未成功备份过时为 `null` —— 不用空串，让前端能区分\"没有\"与\"未知\"。\n- `retention_keep` 是当前生效的保留份数（`backup_keep`，默认 14）。",
+        "properties": {
+          "backup_dir": {
+            "title": "Backup Dir",
+            "type": "string"
+          },
+          "last_success_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Success At"
+          },
+          "retention_keep": {
+            "minimum": 0.0,
+            "title": "Retention Keep",
+            "type": "integer"
+          },
+          "snapshot_count": {
+            "minimum": 0.0,
+            "title": "Snapshot Count",
+            "type": "integer"
+          },
+          "total_size_bytes": {
+            "minimum": 0.0,
+            "title": "Total Size Bytes",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "backup_dir",
+          "snapshot_count",
+          "total_size_bytes",
+          "retention_keep"
+        ],
+        "title": "BackupStatusResponse",
+        "type": "object"
+      },
       "BatchConfirmRequest": {
         "description": "批量确认建议关系请求",
         "properties": {
@@ -551,38 +634,6 @@
           "relation_ids"
         ],
         "title": "BatchRejectRequest",
-        "type": "object"
-      },
-      "BlindSpotListResponse": {
-        "description": "盲点列表响应",
-        "properties": {
-          "items": {
-            "items": {
-              "$ref": "#/components/schemas/KnowledgeCardResponse"
-            },
-            "title": "Items",
-            "type": "array"
-          },
-          "page": {
-            "title": "Page",
-            "type": "integer"
-          },
-          "page_size": {
-            "title": "Page Size",
-            "type": "integer"
-          },
-          "total": {
-            "title": "Total",
-            "type": "integer"
-          }
-        },
-        "required": [
-          "items",
-          "total",
-          "page",
-          "page_size"
-        ],
-        "title": "BlindSpotListResponse",
         "type": "object"
       },
       "BlockOperationResponse": {
@@ -787,72 +838,6 @@
           "file"
         ],
         "title": "Body_upload_document_api_upload_post",
-        "type": "object"
-      },
-      "CalibrationCurve": {
-        "description": "校准曲线：说\"想起来了\"时是否真的想起来了",
-        "properties": {
-          "insufficient_data": {
-            "default": true,
-            "title": "Insufficient Data",
-            "type": "boolean"
-          },
-          "min_sample": {
-            "default": 20,
-            "title": "Min Sample",
-            "type": "integer"
-          },
-          "sample_size": {
-            "default": 0,
-            "title": "Sample Size",
-            "type": "integer"
-          },
-          "tiers": {
-            "items": {
-              "$ref": "#/components/schemas/CalibrationTier"
-            },
-            "title": "Tiers",
-            "type": "array"
-          }
-        },
-        "title": "CalibrationCurve",
-        "type": "object"
-      },
-      "CalibrationTier": {
-        "description": "校准曲线的一档",
-        "properties": {
-          "actual_accuracy": {
-            "description": "实际观测到的正确率",
-            "title": "Actual Accuracy",
-            "type": "number"
-          },
-          "passed": {
-            "default": 0,
-            "title": "Passed",
-            "type": "integer"
-          },
-          "predicted_accuracy": {
-            "description": "自评隐含的预期正确率",
-            "title": "Predicted Accuracy",
-            "type": "number"
-          },
-          "self_rating": {
-            "description": "自评分（0/3/4/5）",
-            "title": "Self Rating",
-            "type": "integer"
-          },
-          "total": {
-            "default": 0,
-            "title": "Total",
-            "type": "integer"
-          }
-        },
-        "required": [
-          "self_rating",
-          "predicted_accuracy",
-          "actual_accuracy"
-        ],
-        "title": "CalibrationTier",
         "type": "object"
       },
       "CancelResponse": {
@@ -1762,6 +1747,18 @@
       "ContentSourceInfo": {
         "description": "一条会往卡片/题目表写行的提示词（报表的覆盖范围）",
         "properties": {
+          "current_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "登记表里的当前版本（`PROMPT_VERSIONS` 的值）",
+            "title": "Current Version"
+          },
           "kind": {
             "enum": [
               "card",
@@ -1774,6 +1771,19 @@
             "title": "Prompt Name",
             "type": "string"
           },
+          "target_table": {
+            "description": "写到哪张表（`knowledge_cards` / `quiz_items`）",
+            "title": "Target Table",
+            "type": "string"
+          },
+          "versions": {
+            "description": "这条提示词**可能产出**的全部版本号（历史 + 当前 + 已排期）。一条提示词多版共存是为了让旧版可复现 —— 分桶时按 `versions` 归属，而不是只认当前版（否则切版那一刻存量行会失去生产者）",
+            "items": {
+              "type": "string"
+            },
+            "title": "Versions",
+            "type": "array"
+          },
           "what": {
             "title": "What",
             "type": "string"
@@ -1782,7 +1792,8 @@
         "required": [
           "prompt_name",
           "kind",
-          "what"
+          "what",
+          "target_table"
         ],
         "title": "ContentSourceInfo",
         "type": "object"
@@ -1897,61 +1908,6 @@
           "date"
         ],
         "title": "DailyReportResponse",
-        "type": "object"
-      },
-      "DataQuality": {
-        "description": "数据质量与局限说明",
-        "properties": {
-          "card_level_reviews": {
-            "default": 0,
-            "title": "Card Level Reviews",
-            "type": "integer"
-          },
-          "distinct_items": {
-            "default": 0,
-            "title": "Distinct Items",
-            "type": "integer"
-          },
-          "min_sample": {
-            "default": 20,
-            "title": "Min Sample",
-            "type": "integer"
-          },
-          "notes": {
-            "description": "面向用户的说明：为什么某些曲线还没有数据、缺什么",
-            "items": {
-              "type": "string"
-            },
-            "title": "Notes",
-            "type": "array"
-          },
-          "pairs_with_time_gap": {
-            "default": 0,
-            "title": "Pairs With Time Gap",
-            "type": "integer"
-          },
-          "review_pairs": {
-            "default": 0,
-            "title": "Review Pairs",
-            "type": "integer"
-          },
-          "self_rated_reviews": {
-            "default": 0,
-            "title": "Self Rated Reviews",
-            "type": "integer"
-          },
-          "total_reviews": {
-            "default": 0,
-            "title": "Total Reviews",
-            "type": "integer"
-          },
-          "tracked_items": {
-            "default": 0,
-            "title": "Tracked Items",
-            "type": "integer"
-          }
-        },
-        "title": "DataQuality",
         "type": "object"
       },
       "DatabaseCheck": {
@@ -2083,8 +2039,16 @@
         "description": "到期题目响应",
         "properties": {
           "card_id": {
-            "title": "Card Id",
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "来源知识卡片 id；`null` = 原卡片已被重建（链接失效），不是「这道题没有来源」。客户端应容忍 `null`。",
+            "title": "Card Id"
           },
           "difficulty": {
             "$ref": "#/components/schemas/DifficultyLevel"
@@ -2116,8 +2080,16 @@
             "title": "Next Review At"
           },
           "note_id": {
-            "title": "Note Id",
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "来源笔记 id；`null` = 原笔记已被物理删除（题目保留、链接失效），不是「这道题没有来源」。客户端应容忍 `null`。",
+            "title": "Note Id"
           },
           "options": {
             "anyOf": [
@@ -2150,13 +2122,105 @@
         },
         "required": [
           "id",
-          "card_id",
-          "note_id",
           "question_type",
           "difficulty",
           "question"
         ],
         "title": "DueQuizResponse",
+        "type": "object"
+      },
+      "EmbeddingModelHealth": {
+        "description": "`/ready` 健康项：**当前生效的嵌入模型是否已降级**（任务 A）\n\n## 为什么它必须是独立一项，而不是塞进 `index.degraded` 那个布尔\n\n`index.degraded` 判的是\"**库里**是否混着多种模型/维度\"（既成事实、跨模型余弦\n无意义）；这一项判的是\"**现在生效的模型**是不是配置的那一个\"。两者可以同时为\nFalse（库里全是一种模型，但那种模型就是降级的那个 —— 今天真库**恰好**全\n`bge-m3`，所以这一项才是唯一能说出\"worker 已经降级\"的地方），也可以同时为\nTrue。合成一个布尔就再也分不清\"历史残留混存\"与\"当下降级\"。\n\n## 数据来源（为什么不是现算内存）\n\n读 **worker 落盘的选择记录**（`embedding_service.model_health_snapshot`）。\n`/ready` 跑在 API 进程里，API 进程**从不加载**嵌入模型（模型隔离在 worker），\n也从来没有那段内存 —— 在这里调 `psutil` 量的是另一台机器/另一个时刻的可用内存，\n答的不是\"worker 为什么降级\"。\n\n## 为什么降级不判 not-ready（写在这里，别改成 503）\n\n降级时应用**照样能用**：笔记、检索、问答都在，只是语义通道退化（新内容只有\n词法通道看得见、跨模型向量不可比）。把它做成 503 的后果是可预见的 ——\n低内存机器上的实例被负载均衡摘掉，用户拿到的是\"服务不可用\"，比\"检索变差\"\n严重得多。这与\"队列深度只报告不判定\"\"索引积压只报告不判定\"是同一条判据：\n**退化 ≠ 坏**，`/ready` 的否答案只留给\"数据库连不上 / schema 没就绪\"。",
+        "properties": {
+          "affects_readiness": {
+            "default": false,
+            "title": "Affects Readiness",
+            "type": "boolean"
+          },
+          "available_memory_gb": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Available Memory Gb"
+          },
+          "configured_model": {
+            "title": "Configured Model",
+            "type": "string"
+          },
+          "decided_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decided At"
+          },
+          "degraded": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Degraded"
+          },
+          "effective_model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Effective Model"
+          },
+          "min_free_memory_gb": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Min Free Memory Gb"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          },
+          "reason_code": {
+            "title": "Reason Code",
+            "type": "string"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "configured_model",
+          "reason_code",
+          "reason",
+          "source"
+        ],
+        "title": "EmbeddingModelHealth",
         "type": "object"
       },
       "ExtensionGenerateRequest": {
@@ -2404,49 +2468,6 @@
           }
         },
         "title": "FolderUpdate",
-        "type": "object"
-      },
-      "Forecast": {
-        "description": "未来 30 天逐日到期量",
-        "properties": {
-          "beyond_30d": {
-            "default": 0,
-            "title": "Beyond 30D",
-            "type": "integer"
-          },
-          "daily": {
-            "items": {
-              "$ref": "#/components/schemas/ForecastDay"
-            },
-            "title": "Daily",
-            "type": "array"
-          },
-          "overdue": {
-            "default": 0,
-            "title": "Overdue",
-            "type": "integer"
-          }
-        },
-        "title": "Forecast",
-        "type": "object"
-      },
-      "ForecastDay": {
-        "description": "某一天的到期量",
-        "properties": {
-          "count": {
-            "title": "Count",
-            "type": "integer"
-          },
-          "date": {
-            "title": "Date",
-            "type": "string"
-          }
-        },
-        "required": [
-          "date",
-          "count"
-        ],
-        "title": "ForecastDay",
         "type": "object"
       },
       "GenerateQuestionsResponse": {
@@ -3328,8 +3349,16 @@
             "title": "Metadata"
           },
           "note_id": {
-            "title": "Note Id",
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "来源笔记 id；`null` = 独立/提升卡片（原笔记已物理删除，卡片保留为图谱节点），不是「这张卡没有来源」。客户端应容忍 `null`。",
+            "title": "Note Id"
           },
           "note_title": {
             "default": "",
@@ -3400,7 +3429,6 @@
         "required": [
           "id",
           "user_id",
-          "note_id",
           "card_type",
           "title",
           "content",
@@ -3409,92 +3437,6 @@
           "updated_at"
         ],
         "title": "KnowledgeCardResponse",
-        "type": "object"
-      },
-      "LapseDistribution": {
-        "description": "遗忘分布",
-        "properties": {
-          "items": {
-            "default": 0,
-            "title": "Items",
-            "type": "integer"
-          },
-          "leech_candidates": {
-            "items": {
-              "$ref": "#/components/schemas/LeechCandidate"
-            },
-            "title": "Leech Candidates",
-            "type": "array"
-          },
-          "max_consecutive_lapses": {
-            "default": 0,
-            "title": "Max Consecutive Lapses",
-            "type": "integer"
-          },
-          "threshold": {
-            "default": 8,
-            "title": "Threshold",
-            "type": "integer"
-          }
-        },
-        "title": "LapseDistribution",
-        "type": "object"
-      },
-      "LearningMetricsResponse": {
-        "description": "学习度量汇总（阶段 3.14）",
-        "properties": {
-          "calibration": {
-            "$ref": "#/components/schemas/CalibrationCurve"
-          },
-          "data_quality": {
-            "$ref": "#/components/schemas/DataQuality"
-          },
-          "forecast": {
-            "$ref": "#/components/schemas/Forecast"
-          },
-          "lapses": {
-            "$ref": "#/components/schemas/LapseDistribution"
-          },
-          "load": {
-            "$ref": "#/components/schemas/ReviewLoad"
-          },
-          "retention": {
-            "$ref": "#/components/schemas/RetentionCurve"
-          }
-        },
-        "required": [
-          "retention",
-          "calibration",
-          "lapses",
-          "load",
-          "forecast",
-          "data_quality"
-        ],
-        "title": "LearningMetricsResponse",
-        "type": "object"
-      },
-      "LeechCandidate": {
-        "description": "顽固卡片候选",
-        "properties": {
-          "consecutive_lapses": {
-            "title": "Consecutive Lapses",
-            "type": "integer"
-          },
-          "item_key": {
-            "title": "Item Key",
-            "type": "string"
-          },
-          "total_reviews": {
-            "title": "Total Reviews",
-            "type": "integer"
-          }
-        },
-        "required": [
-          "item_key",
-          "consecutive_lapses",
-          "total_reviews"
-        ],
-        "title": "LeechCandidate",
         "type": "object"
       },
       "LinkCreateRequest": {
@@ -3673,76 +3615,6 @@
         "title": "LogoutResponse",
         "type": "object"
       },
-      "MasteryOverviewItem": {
-        "description": "掌握度概览单项",
-        "properties": {
-          "card_category": {
-            "$ref": "#/components/schemas/CardCategory"
-          },
-          "card_id": {
-            "title": "Card Id",
-            "type": "string"
-          },
-          "is_difficulty": {
-            "title": "Is Difficulty",
-            "type": "boolean"
-          },
-          "is_key_point": {
-            "title": "Is Key Point",
-            "type": "boolean"
-          },
-          "mastery_level": {
-            "title": "Mastery Level",
-            "type": "number"
-          },
-          "review_count": {
-            "title": "Review Count",
-            "type": "integer"
-          },
-          "title": {
-            "title": "Title",
-            "type": "string"
-          }
-        },
-        "required": [
-          "card_id",
-          "title",
-          "card_category",
-          "mastery_level",
-          "is_key_point",
-          "is_difficulty",
-          "review_count"
-        ],
-        "title": "MasteryOverviewItem",
-        "type": "object"
-      },
-      "MasteryOverviewResponse": {
-        "description": "掌握度概览响应",
-        "properties": {
-          "average_mastery": {
-            "title": "Average Mastery",
-            "type": "number"
-          },
-          "items": {
-            "items": {
-              "$ref": "#/components/schemas/MasteryOverviewItem"
-            },
-            "title": "Items",
-            "type": "array"
-          },
-          "total": {
-            "title": "Total",
-            "type": "integer"
-          }
-        },
-        "required": [
-          "items",
-          "total",
-          "average_mastery"
-        ],
-        "title": "MasteryOverviewResponse",
-        "type": "object"
-      },
       "MessageResponse": {
         "description": "只带一句人类可读操作结果的响应\n\n刻意**不**给 `message` 设默认值：调用方必须显式给出文案，\n否则会生成一个\"永远是空字符串\"的字段 —— 那种字段在契约里\n看起来存在，实际没有任何信息。",
         "properties": {
@@ -3755,6 +3627,51 @@
           "message"
         ],
         "title": "MessageResponse",
+        "type": "object"
+      },
+      "MissingEmbeddingHealth": {
+        "description": "`/ready` 健康项：**一条向量都没有的 chunk 数**（任务 A）\n\n## 口径（与 `index.pending_embeddings` **故意不同**，不要互相换算）\n\n| 项 | 数什么 | 排除什么 |\n|---|---|---|\n| `index.pending_embeddings` | \"还要补多少活\"：没算过 **或** 模型与配置不符 | **排除**回收站笔记的 chunk |\n| `checks.chunks_missing_embedding` | \"多少内容在向量通道里完全看不见\"：`has_embedding=0` **或** `embedding IS NULL` | 什么都不排除（**含**回收站行） |\n\n两个数字不相等不是 bug：一个回答调度器\"还剩多少活\"，一个回答\"语义检索缺口\n有多大\"。混用会让\"回收站里有 3 条没向量\"看起来像\"检索坏了\"。\n\n## 阈值（`ready_missing_embedding_warn_threshold`，默认 100）\n\n为什么是 100 而不是 0：补嵌入是 **beat 每 30 分钟一轮、单轮上限\n`BACKFILL_ROUND_LIMIT=100` 条**（`tasks/celery_app.py:252-254`、\n`tasks/embedding_tasks.py:557`）。刚导入一篇新笔记时这 100 条以内的缺口**只是\n一轮内的正常滞后**，把它当告警等于让指标常在报警 —— 常在报警的指标没人看。\n**超过一轮产能**才是\"补不上\"：那时缺口会持续增长，而本轮任务 A 的存在理由\n正是这件事此前**没有任何用户可见面**。\n\n## 为什么它也不判 not-ready\n\n缺向量说明\"这些内容只被 BM25 检索到\"，不说明实例不能服务（与\n`index.pending_embeddings` 同一条判据）。真要说\"坏\"，坏的是补嵌入的产能，\n不是这个 API 实例。",
+        "properties": {
+          "affects_readiness": {
+            "default": false,
+            "title": "Affects Readiness",
+            "type": "boolean"
+          },
+          "count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Count"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "threshold": {
+            "title": "Threshold",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "status",
+          "threshold",
+          "reason",
+          "source"
+        ],
+        "title": "MissingEmbeddingHealth",
         "type": "object"
       },
       "NodeSubgraph": {
@@ -4967,6 +4884,14 @@
             },
             "title": "Unregistered Versions In Data",
             "type": "array"
+          },
+          "write_site_targets": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "源码里每一个 `prompt_version(...)` 写入点的目标表（D1a）。它让「写入点必须声明落点」这条断言**无例外**成立：写 `qa_turns` 的问答提示词不在 `content_sources` 里，但在这里",
+            "title": "Write Site Targets",
+            "type": "object"
           }
         },
         "required": [
@@ -5311,28 +5236,6 @@
           "suggestions"
         ],
         "title": "QASuggestionsResponse",
-        "type": "object"
-      },
-      "QATurnFeedbackRequest": {
-        "description": "B2：对某一轮回答的反馈。\n\n`None` = 取消反馈（用户点了已选中的按钮）；用字符串而不是布尔，\n将来要加\"中性\"\"举报\"不必再改列。",
-        "properties": {
-          "rating": {
-            "anyOf": [
-              {
-                "enum": [
-                  "up",
-                  "down"
-                ],
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Rating"
-          }
-        },
-        "title": "QATurnFeedbackRequest",
         "type": "object"
       },
       "QATurnResponse": {
@@ -5763,8 +5666,16 @@
             "type": "string"
           },
           "card_id": {
-            "title": "Card Id",
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "来源知识卡片 id；`null` = 原卡片已被重建（链接失效），不是「这道题没有来源」。客户端应容忍 `null`。",
+            "title": "Card Id"
           },
           "created_at": {
             "format": "date-time",
@@ -5802,8 +5713,16 @@
             "title": "Metadata"
           },
           "note_id": {
-            "title": "Note Id",
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "来源笔记 id；`null` = 原笔记已被物理删除（题目保留、链接失效），不是「这道题没有来源」。客户端应容忍 `null`。",
+            "title": "Note Id"
           },
           "note_title": {
             "default": "",
@@ -5841,8 +5760,6 @@
         "required": [
           "id",
           "user_id",
-          "card_id",
-          "note_id",
           "question_type",
           "difficulty",
           "question",
@@ -6111,22 +6028,47 @@
         "type": "object"
       },
       "QuotaInfo": {
-        "description": "当前业务日的配额状态（阶段 4.3）",
+        "description": "当前业务日的配额状态（阶段 4.3）\n\n## `cost_limit` 只有一个含义：配置值（2026-11-25，成本审计）\n\n改造前它在\"金额上限无法执行\"时被服务层置成 `0.0` —— 而本类上一版的说明写着\n\"0 = 不限\"，于是**同一个 0 有两种解释**：没配 / 配了但失效。\n现在 `cost_limit` 一律回配置值，\"到底生效没有\"只由 `cost_enforceable` 表达，\n失效原因见 `reason` 与 `cost_coverage`。",
         "properties": {
+          "cost_coverage": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "金额闸能覆盖的调用占比（0–1，`null` = 今日没有调用）。`1.0` 才代表'上限真的覆盖了今天全部调用'；小于 1 时 `reason` 里会写明还差多少",
+            "title": "Cost Coverage"
+          },
           "cost_enforceable": {
             "default": true,
-            "description": "金额上限是否**真的**在生效。为 false 表示配了金额上限但没配单价 ——此时它静默失效，只按 token 配额拦截。界面必须据此提示",
+            "description": "金额上限是否**真的**在生效。为 false 有**四种**原因（都只按 token 配额拦截）：① 配了金额上限但没配单价；② 今日有算不出价的调用（`unpriced_calls>0`）；③ 今日有未归属的调用（`unattributed_calls>0`）；④ 今日账本跨币种。此时它静默失效，界面必须据此提示",
             "title": "Cost Enforceable",
             "type": "boolean"
           },
+          "cost_estimated": {
+            "default": 0.0,
+            "description": "`cost_used` 里**属于估算**的部分（未定价行按现有价表折算）。它大于 0 说明闸在拦一个部分靠猜的数字 —— 方向是上界，但不是台账金额",
+            "title": "Cost Estimated",
+            "type": "number"
+          },
+          "cost_known": {
+            "default": 0.0,
+            "description": "`cost_used` 里台账自己记着的部分",
+            "title": "Cost Known",
+            "type": "number"
+          },
           "cost_limit": {
             "default": 0.0,
-            "description": "每日金额上限；0 = 不限",
+            "description": "每日金额上限；0 = 不限（**只是没配**）。配了但当前不可执行时它**仍然**是这个数，别看它判断'生效没'——看 `cost_enforceable`",
             "title": "Cost Limit",
             "type": "number"
           },
           "cost_used": {
             "default": 0.0,
+            "description": "已用金额 = **闸值**（台账已知 + 未定价行估算）。⚠️ 2026-11-25 起它不再等于 `sum(cost)`：那样 `cost IS NULL` 的行贡献 0，闸会欠算（实测 10 倍）。台账自己的那部分见 `cost_known`",
             "title": "Cost Used",
             "type": "number"
           },
@@ -6144,7 +6086,7 @@
                 "type": "null"
               }
             ],
-            "description": "超限原因（中文，可直接展示）",
+            "description": "超限原因（中文，可直接展示）；**失效原因也在这里**（不超限时也可能有值）—— 静默失效是这次审计要消灭的形态，别只在 `exceeded=True` 时才读它",
             "title": "Reason"
           },
           "token_limit": {
@@ -6157,17 +6099,69 @@
             "default": 0,
             "title": "Tokens Used",
             "type": "integer"
+          },
+          "unattributed_calls": {
+            "default": 0,
+            "description": "今日**没有 `user_id`** 的调用数（全局口径：它们可能属于任何人）。`summarize_usage(user_id=…)` 看不见它们，所以对当前用户来说就是闸的盲区。>0 ⇒ `cost_enforceable=False`（真库实测这一类占全部调用行的 91.4%）",
+            "title": "Unattributed Calls",
+            "type": "integer"
+          },
+          "unattributed_tokens": {
+            "default": 0,
+            "description": "上面那批调用占用的 token",
+            "title": "Unattributed Tokens",
+            "type": "integer"
+          },
+          "unpriced_calls": {
+            "default": 0,
+            "description": "今日**连价都查不到**、因此没被算进 `cost_used` 的调用数。>0 ⇒ `cost_enforceable=False`（这些钱闸看不见）",
+            "title": "Unpriced Calls",
+            "type": "integer"
           }
         },
         "title": "QuotaInfo",
         "type": "object"
       },
+      "ReadinessChecks": {
+        "description": "`/ready` 的**独立健康项**容器（每项都能单独告警，不合并成一个布尔）\n\n三项的共同约定：\n\n1. **独立**：各自有 `status` 与 `reason`（人读）/`reason_code`（稳定码），\n   看板可以只对其中一项报警；\n2. **`affects_readiness` 恒为 False**：它们都是\"退化\"而不是\"不能干活\"，\n   状态码只由数据库决定（理由见各自 docstring）。2026-11-25 起它们**有**消费方：\n   任一项非 `ok` 都会让顶层 `status` 变成 `\"warning\"` + `checks_warnings > 0`\n   （仍 200）—— \"不影响状态码\"不等于\"没人读\"；\n3. **测不到 ≠ 没问题**：读不到时是 `status=\"unknown\"` + `count/degraded=None`，\n   不是 0 / False（与 `QueueDepth.depth` 记 None 而非 0 同一条原则）。",
+        "properties": {
+          "chunks_missing_embedding": {
+            "$ref": "#/components/schemas/MissingEmbeddingHealth"
+          },
+          "embedding_model_degraded": {
+            "$ref": "#/components/schemas/EmbeddingModelHealth"
+          },
+          "shadow_orphans": {
+            "$ref": "#/components/schemas/ShadowOrphanHealth"
+          }
+        },
+        "required": [
+          "embedding_model_degraded",
+          "chunks_missing_embedding",
+          "shadow_orphans"
+        ],
+        "title": "ReadinessChecks",
+        "type": "object"
+      },
       "ReadinessResponse": {
-        "description": "`GET /ready` 的响应（200 与 503 **共用同一形状**）\n\n失败时保持同样的字段结构，探针与看板才能用一套解析逻辑同时处理两种情况\n（需要分支的只有 `status` 与状态码本身）。",
+        "description": "`GET /ready` 的响应（200 与 503 **共用同一形状**）\n\n失败时保持同样的字段结构，探针与看板才能用一套解析逻辑同时处理两种情况\n（需要分支的只有 `status` 与状态码本身）。\n\n`checks` 是 2026-11-23 新增的**三个独立健康项**（见 `ReadinessChecks`）：\n它们全都 `affects_readiness=False` —— 只告警、不决定状态码。\n`database` / `queue` / `index` 三段的形状**一个字都没动**（前端与看板兼容）。\n\n## `status` 自 2026-11-25 起是**三态**：`ready` / `warning` / `not_ready`\n\n改造前它只有两态（`ready` / `not_ready`），且**只由 `db_ok` 决定**：\n`checks` 里三项算出来的 `backlog` / `degraded` / `orphaned` / `unknown`\n**没有任何消费方** —— 实测 `chunks_missing_embedding=0/100/471` 三态\n全部 HTTP 200 + `status:\"ready\"`，而真库此刻 `embedding_model.json` 就是\n`degraded:true`（`bge-m3` → `bge-small-zh-v1.5`，内存 2.73GB < 4.0GB）。\n一个\"永远绿\"的顶层字段等于没有顶层字段，探针/看板的告警分支永远走不到。\n\n现在：\n\n| `status` | 状态码 | 何时 |\n|---|---|---|\n| `ready` | 200 | 库可用 **且** `checks_warnings == 0` |\n| `warning` | **200** | 库可用，但有非绿健康项（退化/积压/孤儿/测不到） |\n| `not_ready` | 503 | 库不可达或 schema 未就绪 |\n\n⚠️ `warning` **仍然 200**：这三项都是\"退化\"而不是\"不能干活\"\n（与 `index.pending_embeddings`、队列深度同一条判据）。把它们做成 503\n会让低内存机器被负载均衡摘掉 —— 那正是 2026-11-23 明确拒绝过的取舍。\n`affects_readiness` 因此保持恒为 False（它表达的是\"是否影响状态码\"），\n而\"顶层有没有非绿信号\"由 `checks_warnings` 承担 —— 两者不是同一件事。",
         "properties": {
           "app": {
             "title": "App",
             "type": "string"
+          },
+          "checks": {
+            "$ref": "#/components/schemas/ReadinessChecks"
+          },
+          "checks_summary": {
+            "default": "",
+            "title": "Checks Summary",
+            "type": "string"
+          },
+          "checks_warnings": {
+            "default": 0,
+            "title": "Checks Warnings",
+            "type": "integer"
           },
           "database": {
             "$ref": "#/components/schemas/DatabaseCheck"
@@ -6188,7 +6182,8 @@
           "app",
           "database",
           "queue",
-          "index"
+          "index",
+          "checks"
         ],
         "title": "ReadinessResponse",
         "type": "object"
@@ -6212,6 +6207,12 @@
       "RegisteredWithoutData": {
         "description": "状态一：**已登记但还没有数据**（刚升版本时最可操作的信号）",
         "properties": {
+          "is_current": {
+            "default": false,
+            "description": "这条是不是该提示词的**当前**版本（否则是历史/已排期的版本）",
+            "title": "Is Current",
+            "type": "boolean"
+          },
           "kind": {
             "enum": [
               "card",
@@ -6428,203 +6429,6 @@
         "title": "RestoreResponse",
         "type": "object"
       },
-      "RetentionBucket": {
-        "description": "保持率分桶",
-        "properties": {
-          "label": {
-            "description": "可读区间名，如 '3-7天'",
-            "title": "Label",
-            "type": "string"
-          },
-          "lower_days": {
-            "title": "Lower Days",
-            "type": "integer"
-          },
-          "passed": {
-            "description": "其中后续复习通过的次数",
-            "title": "Passed",
-            "type": "integer"
-          },
-          "retention": {
-            "description": "保持率百分比",
-            "title": "Retention",
-            "type": "number"
-          },
-          "total": {
-            "description": "该桶的样本数",
-            "title": "Total",
-            "type": "integer"
-          },
-          "upper_days": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Upper Days"
-          }
-        },
-        "required": [
-          "label",
-          "lower_days",
-          "total",
-          "passed",
-          "retention"
-        ],
-        "title": "RetentionBucket",
-        "type": "object"
-      },
-      "RetentionCurve": {
-        "description": "保持率曲线",
-        "properties": {
-          "buckets": {
-            "items": {
-              "$ref": "#/components/schemas/RetentionBucket"
-            },
-            "title": "Buckets",
-            "type": "array"
-          },
-          "insufficient_data": {
-            "default": true,
-            "title": "Insufficient Data",
-            "type": "boolean"
-          },
-          "min_sample": {
-            "default": 20,
-            "title": "Min Sample",
-            "type": "integer"
-          },
-          "sample_size": {
-            "default": 0,
-            "title": "Sample Size",
-            "type": "integer"
-          }
-        },
-        "title": "RetentionCurve",
-        "type": "object"
-      },
-      "ReviewHistoryItem": {
-        "description": "复习历史条目",
-        "properties": {
-          "id": {
-            "title": "Id",
-            "type": "string"
-          },
-          "is_correct": {
-            "title": "Is Correct",
-            "type": "boolean"
-          },
-          "note_id": {
-            "title": "Note Id",
-            "type": "string"
-          },
-          "quality": {
-            "title": "Quality",
-            "type": "integer"
-          },
-          "quiz_id": {
-            "title": "Quiz Id",
-            "type": "string"
-          },
-          "review_at": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Review At"
-          },
-          "time_spent_ms": {
-            "title": "Time Spent Ms",
-            "type": "integer"
-          },
-          "user_answer": {
-            "title": "User Answer",
-            "type": "string"
-          }
-        },
-        "required": [
-          "id",
-          "quiz_id",
-          "note_id",
-          "user_answer",
-          "is_correct",
-          "quality",
-          "time_spent_ms"
-        ],
-        "title": "ReviewHistoryItem",
-        "type": "object"
-      },
-      "ReviewHistoryResponse": {
-        "description": "复习历史响应",
-        "properties": {
-          "items": {
-            "items": {
-              "$ref": "#/components/schemas/ReviewHistoryItem"
-            },
-            "title": "Items",
-            "type": "array"
-          },
-          "page": {
-            "title": "Page",
-            "type": "integer"
-          },
-          "page_size": {
-            "title": "Page Size",
-            "type": "integer"
-          },
-          "total": {
-            "title": "Total",
-            "type": "integer"
-          }
-        },
-        "required": [
-          "items",
-          "total",
-          "page",
-          "page_size"
-        ],
-        "title": "ReviewHistoryResponse",
-        "type": "object"
-      },
-      "ReviewLoad": {
-        "description": "复习负载（未来时间窗）",
-        "properties": {
-          "beyond_30d": {
-            "default": 0,
-            "title": "Beyond 30D",
-            "type": "integer"
-          },
-          "due_now": {
-            "default": 0,
-            "title": "Due Now",
-            "type": "integer"
-          },
-          "next_24h": {
-            "default": 0,
-            "title": "Next 24H",
-            "type": "integer"
-          },
-          "next_30d": {
-            "default": 0,
-            "title": "Next 30D",
-            "type": "integer"
-          },
-          "next_7d": {
-            "default": 0,
-            "title": "Next 7D",
-            "type": "integer"
-          }
-        },
-        "title": "ReviewLoad",
-        "type": "object"
-      },
       "ReviewStatsResponse": {
         "description": "复习统计响应",
         "properties": {
@@ -6675,65 +6479,6 @@
           }
         },
         "title": "ReviewStatsResponse",
-        "type": "object"
-      },
-      "SM2Info": {
-        "description": "调度结果（**当前生效算法**的输出）\n\n⚠️ 字段名 `sm2` 是历史遗留：阶段 3.6 之后调度默认由 FSRS-5 产生\n（`config.review_scheduler` 可回退 SM-2），这里报告的是**实际生效的那个\n算法**算出的间隔/次数/难度系数。改名会破坏前端契约，故保留字段名，\n但不要再把它理解为\"SM-2 的输出\" —— 它已经是\"调度器的输出\"。",
-        "properties": {
-          "easiness_factor": {
-            "title": "Easiness Factor",
-            "type": "number"
-          },
-          "interval": {
-            "title": "Interval",
-            "type": "integer"
-          },
-          "next_review_at": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Next Review At"
-          },
-          "predicted_retention": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "**复习前**模型预测的可回忆概率（0-1）。它解释间隔为什么是这个数：0.6 表示模型认为你已接近遗忘，因此这次答对后间隔会涨得更多。`null` 同 `rating`（SM-2 没有保持率模型，不编造数字）。",
-            "title": "Predicted Retention"
-          },
-          "rating": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "FSRS 评分档位 1-4（1=完全忘记 / 2=勉强想起 / 3=想起来了 / 4=轻松想起）。`null` 表示这次没有推进调度（占位提交），或走的是 SM-2 回退路径。",
-            "title": "Rating"
-          },
-          "repetition": {
-            "title": "Repetition",
-            "type": "integer"
-          }
-        },
-        "required": [
-          "interval",
-          "repetition",
-          "easiness_factor"
-        ],
-        "title": "SM2Info",
         "type": "object"
       },
       "ScanImportDetail": {
@@ -6799,6 +6544,19 @@
             "title": "Project Name",
             "type": "string"
           },
+          "rejected": {
+            "default": 0,
+            "title": "Rejected",
+            "type": "integer"
+          },
+          "rejected_details": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/ScanSkipDetail"
+            },
+            "title": "Rejected Details",
+            "type": "array"
+          },
           "scanned": {
             "title": "Scanned",
             "type": "integer"
@@ -6858,33 +6616,63 @@
         "title": "ScanSkipDetail",
         "type": "object"
       },
-      "SemanticRelationsResponse": {
-        "description": "LLM 语义关系推断的结果\n\n出处：`graph_service.suggest_semantic_relations` 的两处 return\n（`graph.py:300` 的端点直接原样转发）：\n\n- 卡片不足 2 张：`{success: True, new_count: 0, skipped_count: 0, message: \"卡片数量不足\"}`\n- 正常结束：`{success, new_count, skipped_count, message}`（message 是拼出来的中文摘要）\n\n⚠️ 这个端点在漂移报告里被记为 `SCHEMA_LOOSE`（`Dict[str, Any]` →\n`additionalProperties: true`），它是本轮 22 个端点里唯一一个\n\"看着有声明、实际等于没声明\"的。",
+      "SchedulerInfo": {
+        "description": "调度结果（**当前生效算法**的输出）\n\n⚠️ 字段名 `sm2` 是历史遗留：阶段 3.6 之后调度默认由 FSRS-5 产生\n（`config.review_scheduler` 可回退 SM-2），这里报告的是**实际生效的那个\n算法**算出的间隔/次数/难度系数。改名会破坏前端契约，故保留字段名；\n类名已于 2026-11-19（审计 02 §7.3 / C2）从 `SM2Info` 更正为\n`SchedulerInfo`——它本来就是\"调度器的输出\"，不再是\"SM-2 的输出\"。",
         "properties": {
-          "message": {
-            "title": "Message",
-            "type": "string"
+          "easiness_factor": {
+            "title": "Easiness Factor",
+            "type": "number"
           },
-          "new_count": {
-            "title": "New Count",
+          "interval": {
+            "title": "Interval",
             "type": "integer"
           },
-          "skipped_count": {
-            "title": "Skipped Count",
-            "type": "integer"
+          "next_review_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Review At"
           },
-          "success": {
-            "title": "Success",
-            "type": "boolean"
+          "predicted_retention": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "**复习前**模型预测的可回忆概率（0-1）。它解释间隔为什么是这个数：0.6 表示模型认为你已接近遗忘，因此这次答对后间隔会涨得更多。`null` 同 `rating`（SM-2 没有保持率模型，不编造数字）。",
+            "title": "Predicted Retention"
+          },
+          "rating": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "FSRS 评分档位 1-4（1=完全忘记 / 2=勉强想起 / 3=想起来了 / 4=轻松想起）。`null` 表示这次没有推进调度（占位提交），或走的是 SM-2 回退路径。",
+            "title": "Rating"
+          },
+          "repetition": {
+            "title": "Repetition",
+            "type": "integer"
           }
         },
         "required": [
-          "success",
-          "new_count",
-          "skipped_count",
-          "message"
+          "interval",
+          "repetition",
+          "easiness_factor"
         ],
-        "title": "SemanticRelationsResponse",
+        "title": "SchedulerInfo",
         "type": "object"
       },
       "SettingsPatch": {
@@ -6969,6 +6757,79 @@
           "storage"
         ],
         "title": "SettingsUsageResponse",
+        "type": "object"
+      },
+      "ShadowOrphanHealth": {
+        "description": "`/ready` 健康项：**影子孤儿**（任务 B）\n\n## 什么是影子孤儿（三桶，互不重叠）\n\n| 桶 | 判定 | 为什么是孤儿 |\n|---|---|---|\n| `quizzes_without_note` | `is_shadow=1 AND note_id IS NULL` | 清理与转正**都按 note_id 走**，`note_id` 为 NULL 的题既不在删除集合里、也永远匹配不到任何一篇笔记 ⇒ 谁也删不掉它 |\n| `cards_without_note` | `is_shadow=1 AND note_id IS NULL` | 同上：`cleanup_shadow_cards` / `promote_shadow_cards` 都要 note_id |\n| `blocked_shadow_cards` | `is_shadow=1 AND note_id IS NOT NULL`，且名下挂着至少一道上面那种题 | 卡本身有 note_id，但 `cleanup_shadow_cards` 会把\"挡路的题\"算进来 ⇒ 这张卡**每轮都被跳过**，永久留在 `skipped_cards` 里 |\n\n第三种是本轮新增的可见面：它是一张**看得见 note、却永远清不掉的影子卡**，\n此前只能靠翻 worker 日志里的 `skipped_cards` 才发现。\n\n## `total` 的口径\n\n`total = ① + ②`，即**可按 note_id 清理掉的行数**；`blocked_shadow_cards`\n单独一列、**不**并入 `total`（那张卡本身有归属、也是用户看得见的行，并进来会让\n这个数与本仓库 `scripts/audit_quiz_orphans.py` 的 `shadow_orphan_total`\n—— 同样只数\"题 + 卡\" —— 对不上）。\n\n## 为什么也不判 not-ready\n\n影子行对用户**不可见**（`review_service` 的到期查询过滤 `is_shadow`），\n它们不改变任何用户可见结果，只污染\"重跑理解的清理路径\"。判 not-ready 会把\n一次数据卫生问题升级成一次服务中断。",
+        "properties": {
+          "affects_readiness": {
+            "default": false,
+            "title": "Affects Readiness",
+            "type": "boolean"
+          },
+          "blocked_shadow_cards": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Blocked Shadow Cards"
+          },
+          "cards_without_note": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cards Without Note"
+          },
+          "quizzes_without_note": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Quizzes Without Note"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "total": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total"
+          }
+        },
+        "required": [
+          "status",
+          "reason",
+          "source"
+        ],
+        "title": "ShadowOrphanHealth",
         "type": "object"
       },
       "SourceType": {
@@ -7294,7 +7155,7 @@
             "title": "Self Rating"
           },
           "sm2": {
-            "$ref": "#/components/schemas/SM2Info"
+            "$ref": "#/components/schemas/SchedulerInfo"
           }
         },
         "required": [
@@ -7839,7 +7700,7 @@
         "properties": {
           "cached_calls": {
             "default": 0,
-            "description": "命中响应缓存的次数（阶段 4.7）。这些调用**没有花钱**：它们的 total_tokens 与 cost 都记 0 —— 若把原始用量记下来，配额会把没花的钱算进去，变成「开了缓存反而更快被限流」",
+            "description": "命中响应缓存的次数（阶段 4.7）。这些调用**没有花钱**：它们的 total_tokens 与 cost 都记 0 —— 若把原始用量记下来，配额会把没花的钱算进去，变成「开了缓存反而更快被限流」。**命中率请按这一列算**（`cached_calls / calls`）：A4 之后命中行保留**原 scene**，不再写成 `scene='cache_hit'` —— 按那个场景名统计会永远得到 0（真库曾有 1138 行因此不可归因）",
             "title": "Cached Calls",
             "type": "integer"
           },
@@ -7858,13 +7719,65 @@
             "type": "integer"
           },
           "cost": {
-            "description": "折算金额；见 cost_known_calls",
-            "title": "Cost",
-            "type": "number"
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "折算金额。**单币种**时就是该币种的和（改造前的行为）；**同一组里出现多种币种时为 null** —— 跨币种不相加（没有汇率换算）；一行有价格的都没有时为 0.0（此时看 cost_known_calls，别把它读成「没花钱」）",
+            "title": "Cost"
+          },
+          "cost_by_currency": {
+            "additionalProperties": {
+              "type": "number"
+            },
+            "description": "**金额的唯一真相**：`{\"USD\": 1.0, \"CNY\": 2.0}`，按 `llm_calls.currency` 分组。行上的 `currency` 为 NULL 的历史数据落进 `UNKNOWN` 桶。前端要展示金额时**优先读这里**（逐币种展示），不要拿 `cost` 去配一个币种标签",
+            "title": "Cost By Currency",
+            "type": "object"
+          },
+          "cost_coverage": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "闸能覆盖的调用占比 `(calls - unpriced_calls) / calls`（`null` = 这一组没有调用）。**只有 1.0 才意味着金额口径完整**；缓存命中行算已覆盖（它们确定是 $0）",
+            "title": "Cost Coverage"
+          },
+          "cost_estimated": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": 0.0,
+            "description": "**估算**部分：`cost IS NULL`（非命中）的行按现有价表、按各自的调用时刻折算出来的金额。它**不在** `cost` 里（`cost` 是台账快照，不回填历史）—— 要回答'这一批调用到底花了多少'请用 `cost + cost_estimated`",
+            "title": "Cost Estimated"
+          },
+          "cost_free_calls": {
+            "default": 0,
+            "description": "`cost IS NULL` 且**命中响应缓存**的调用数 —— 这些行不花钱是**设计如此**（命中不发请求，记账入口把用量与金额一起置空），**不是**'价格未知'。2026-11-25 之前它与下一项混在同一个桶里：真库 2073 行 NULL 里有 1144 行是命中 ⇒ `cost_known_calls / calls` 报 47.8%，而真实的**价格完整性**是 76.6%，误读 28.8pp。价格完整性请按 `(calls - cost_unknown_calls) / calls` 算，或直接看 `cost_coverage`（它还同时扣掉'估算不出来'的行）",
+            "title": "Cost Free Calls",
+            "type": "integer"
           },
           "cost_known_calls": {
             "description": "**有价格**的调用数。它小于 calls 时，cost 是不完整的",
             "title": "Cost Known Calls",
+            "type": "integer"
+          },
+          "cost_unknown_calls": {
+            "default": 0,
+            "description": "`cost IS NULL` 且**不是**缓存命中的调用数 —— 这些是真的算不出钱：价表里没有这个 `(provider, model)`。三项互斥且合起来等于 `calls`",
+            "title": "Cost Unknown Calls",
             "type": "integer"
           },
           "failed_calls": {
@@ -7884,6 +7797,12 @@
             "description": "分组值；`day` 为日期字符串",
             "title": "Key"
           },
+          "mixed_currency": {
+            "default": false,
+            "description": "这一组是否出现了**一种以上**币种。为 true 时 `cost` 一定是 null",
+            "title": "Mixed Currency",
+            "type": "boolean"
+          },
           "prompt_tokens": {
             "title": "Prompt Tokens",
             "type": "integer"
@@ -7897,6 +7816,12 @@
           "total_tokens": {
             "title": "Total Tokens",
             "type": "integer"
+          },
+          "unpriced_calls": {
+            "default": 0,
+            "description": "连价表里都没有价、**估算不出来**的调用数。为 0 时 `cost + cost_estimated` 才是完整金额；>0 时那部分钱没有任何数字能代表它（不是 0）",
+            "title": "Unpriced Calls",
+            "type": "integer"
           }
         },
         "required": [
@@ -7906,8 +7831,7 @@
           "prompt_tokens",
           "completion_tokens",
           "total_tokens",
-          "cached_tokens",
-          "cost"
+          "cached_tokens"
         ],
         "title": "UsageGroup",
         "type": "object"
@@ -7929,7 +7853,7 @@
                 "type": "null"
               }
             ],
-            "description": "未配置价格时为 null（此时 cost 恒为 0，不可当真）",
+            "description": "**当前配置的 provider** 的币种（DeepSeek 官方牌价是 USD、GLM 是 CNY）。未配置价格且价表未命中时为 null。⚠️ 它**不是** `totals.cost` 的币种标签：账本里可能有历史行来自别的供应商，因此跨币种时 `totals.cost` 为 null、真相在 `totals.cost_by_currency` 里",
             "title": "Currency"
           },
           "group_by": {
@@ -7944,9 +7868,68 @@
             "title": "Groups",
             "type": "array"
           },
+          "price_cache_hit_configured": {
+            "default": false,
+            "description": "**命中档**单价是否已知（价表里的 `cache_hit_per_1m`，或显式配置的 `LLM_PRICE_CACHE_HIT_INPUT_PER_1M`）。为 false 时命中那部分 token 按**同时段的未命中价**计 ⇒ `cost` 是**上界**（不拿 0 顶替、也不假装有折扣，见 `estimate_cost`）。为 true 时成本已按两档拆开，不再是上界 —— 界面/文档不该再把『缓存命中导致成本偏高』当成既有偏差。⚠️ 显式配置里这一档默认 0 = **没配**（不是'等于未命中价'）：0 走降级 + WARNING，>0 才置 true",
+            "title": "Price Cache Hit Configured",
+            "type": "boolean"
+          },
+          "price_checked_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "`price_source=default_table` 时的取证日期",
+            "title": "Price Checked At"
+          },
           "price_configured": {
-            "description": "是否配置了单价。为 false 时 `cost` 一律为 0，**不代表没花钱** —— 界面必须据此提示，不能直接显示 0 元",
+            "description": "金额**能不能算出来**（显式单价 或 默认价表命中）。为 false 时 `cost_by_currency` 为空、`cost` 为 0，**不代表没花钱** —— 界面必须据此提示，不能直接显示 0 元",
             "title": "Price Configured",
+            "type": "boolean"
+          },
+          "price_note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "计价口径的说明（峰时/谷时、免费模型、命中/未命中两档、未知原因…）。`cost` **是不是上界**由两个开关共同决定：`price_cache_hit_configured`（命中档已知？不知道 ⇒ 命中部分按同时段未命中价计，上界）与 `price_time_tiered`（有时段维度？有时段 ⇒ 按 `created_at` 分峰谷取价，**不是**上界；没有 ⇒ 单价与时刻无关）。两者都为 true 时 `cost` 就是精确值",
+            "title": "Price Note"
+          },
+          "price_source": {
+            "default": "none",
+            "description": "单价从哪来：`config`（自己配的 `LLM_PRICE_*`）｜`default_table`（内置默认价表，带来源 URL 与取证日期）｜`none`（未知）。**这个区别很重要**：`default_table` 是 2026-11-22 那天的公开牌价，会过时（命中档是 2026-11-23 在同一页面复核的）",
+            "enum": [
+              "config",
+              "default_table",
+              "none"
+            ],
+            "title": "Price Source",
+            "type": "string"
+          },
+          "price_source_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "`price_source=default_table` 时的牌价页面（可复核）",
+            "title": "Price Source Url"
+          },
+          "price_time_tiered": {
+            "default": false,
+            "description": "单价是否**有两套时段价**（峰/谷）。为 true 时 `cost` 与调用时刻有关：每一行都按**它自己的 `created_at`**（记账时刻，UTC）落在峰时还是谷时取价，所以同一个月里峰时行与谷时行的单价可以不同（这是正确行为，不是漂移）。为 false 有两种来源，都**不该**被读成'价格未知'：① 显式配置（`LLM_PRICE_*` 只给一个价，与时刻无关）；② 该供应商没有峰谷分时（如智谱，价表里 `off_peak=None`）。判据规则：UTC 周一至周五的 `01:00-04:00` / `06:00-10:00`（左闭右开）为峰时，其余全为谷时 —— 见 `config.price_period_at`",
+            "title": "Price Time Tiered",
             "type": "boolean"
           },
           "quota": {
@@ -10198,33 +10181,6 @@
         ]
       }
     },
-    "/api/graph/suggest-semantic": {
-      "post": {
-        "description": "触发语义关系推断（手动）\n\n基于用户的所有知识卡片（限 100 张），用 LLM 推断 prerequisite/subsequent/contrast 关系。\n已存在任何关系的卡片对会被跳过，不重复推断。",
-        "operationId": "suggest_semantic_relations_api_api_graph_suggest_semantic_post",
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/SemanticRelationsResponse"
-                }
-              }
-            },
-            "description": "Successful Response"
-          }
-        },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
-        "summary": "Suggest Semantic Relations Api",
-        "tags": [
-          "知识图谱"
-        ]
-      }
-    },
     "/api/graph/suggestions": {
       "get": {
         "description": "获取自动建议的关系列表\n\n仅返回现有的 suggested 关系，不自动触发建议生成，\n避免嵌入模型编码等耗时操作阻塞页面加载。\n需要生成新建议时，由前端显式调用 POST /suggest。",
@@ -10253,104 +10209,6 @@
         "summary": "Get Suggestions",
         "tags": [
           "知识图谱"
-        ]
-      }
-    },
-    "/api/knowledge/blind-spots": {
-      "get": {
-        "description": "查询当前用户的盲点卡片列表\n\n支持按 link_id（笔记-资料关联）或 material_id（资料 ID）过滤。\n由于 source_note_ids 为 JSON 列，采用先查全部盲点卡片再 Python 端过滤后切片分页的方式。\n\n- link_id：查询 NoteMaterialLink（校验归属）→ 用 personal_note_id 与 material_note_id\n  过滤 source_note_ids 同时含两 ID 的卡片\n- material_id：过滤 source_note_ids 包含该 ID 的卡片",
-        "operationId": "list_blind_spots_api_knowledge_blind_spots_get",
-        "parameters": [
-          {
-            "description": "按笔记-资料关联过滤",
-            "in": "query",
-            "name": "link_id",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "description": "按笔记-资料关联过滤",
-              "title": "Link Id"
-            }
-          },
-          {
-            "description": "按资料 ID 过滤 source_note_ids",
-            "in": "query",
-            "name": "material_id",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "description": "按资料 ID 过滤 source_note_ids",
-              "title": "Material Id"
-            }
-          },
-          {
-            "in": "query",
-            "name": "page",
-            "required": false,
-            "schema": {
-              "default": 1,
-              "minimum": 1,
-              "title": "Page",
-              "type": "integer"
-            }
-          },
-          {
-            "in": "query",
-            "name": "page_size",
-            "required": false,
-            "schema": {
-              "default": 20,
-              "maximum": 100,
-              "minimum": 1,
-              "title": "Page Size",
-              "type": "integer"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/BlindSpotListResponse"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
-        "summary": "List Blind Spots",
-        "tags": [
-          "知识点管理"
         ]
       }
     },
@@ -10520,7 +10378,7 @@
     },
     "/api/knowledge/links/{link_id}/extract-combined": {
       "post": {
-        "description": "手动触发笔记-资料联合分析\n\n调用 extract_combined 服务：内部会校验 link 归属（user_id），\n命中缓存则返回已有统计，否则重新提取常规知识点与盲点。\n\nRaises:\n    AppError: 联合分析失败（如关联不存在、内容为空等）（COMBINED_EXTRACT_FAILED → 400）",
+        "description": "手动触发笔记-资料联合分析（**无前端入口，仅内部 / 脚本使用**）\n\n调用 extract_combined 服务：内部会校验 link 归属（user_id），\n命中缓存则返回已有统计，否则重新提取常规知识点与盲点。\n\n⚠️ D4（2026-11-22）：**本端点刻意保留，但产品里没有任何入口**。\n前端唯一的 wrapper（`api/knowledge.ts` 的 `extractCombined`）在 2026-11-19 的\nC1 清理里就该被删掉，实际漏删了；D4 把那个 wrapper 删了。实测依据（三重独立证据，\n见 `_agenttmp/ai-audit/01b-rebuttal.md` §D）：`blind_spot` 卡 0 张、\n`regular` 3743 行 `source_note_ids` 全 NULL、账本无 `extract_combined` 桶\n⇒ **这条路径从未执行过**。\n\n为什么不删端点：删了会改接口契约（112 paths），而它作为内部工具仍然可用\n（提示词、服务、缓存签名、结构化校验都是完整的）。为什么摘掉提示词登记：\n见 `prompts.COMBINED_ANALYSIS_SYSTEM_PROMPT` 的注释（会造出永远 0 产出的假警报）。\n\nRaises:\n    AppError: 联合分析失败（如关联不存在、内容为空等）（COMBINED_EXTRACT_FAILED → 400）",
         "operationId": "extract_combined_endpoint_api_knowledge_links__link_id__extract_combined_post",
         "parameters": [
           {
@@ -10561,86 +10419,6 @@
           }
         ],
         "summary": "Extract Combined Endpoint",
-        "tags": [
-          "知识点管理"
-        ]
-      }
-    },
-    "/api/knowledge/mastery": {
-      "get": {
-        "description": "查询当前用户的知识卡片掌握度概览\n\n按 mastery_level ASC 排序（掌握度低的在前，便于关注薄弱点）。\ntotal 与 average_mastery 基于全部匹配卡片计算（非仅当前页）。\nreview_count 通过一次性 group_by 查询每张卡片下的 QuizItem 数量。",
-        "operationId": "mastery_overview_api_knowledge_mastery_get",
-        "parameters": [
-          {
-            "in": "query",
-            "name": "page",
-            "required": false,
-            "schema": {
-              "default": 1,
-              "minimum": 1,
-              "title": "Page",
-              "type": "integer"
-            }
-          },
-          {
-            "in": "query",
-            "name": "page_size",
-            "required": false,
-            "schema": {
-              "default": 20,
-              "maximum": 100,
-              "minimum": 1,
-              "title": "Page Size",
-              "type": "integer"
-            }
-          },
-          {
-            "description": "按类别过滤：regular/blind_spot/extension",
-            "in": "query",
-            "name": "card_category",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "description": "按类别过滤：regular/blind_spot/extension",
-              "title": "Card Category"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/MasteryOverviewResponse"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
-        "summary": "Mastery Overview",
         "tags": [
           "知识点管理"
         ]
@@ -13064,57 +12842,6 @@
         ]
       }
     },
-    "/api/qa/turns/{turn_id}/feedback": {
-      "post": {
-        "description": "B2：给某一轮回答点赞/踩（可取消）。\n\n越权一律 404：既要挡住改别人的数据，也不要通过 403/404 的差异泄露\"这条存在\"。",
-        "operationId": "submit_turn_feedback_api_qa_turns__turn_id__feedback_post",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "turn_id",
-            "required": true,
-            "schema": {
-              "title": "Turn Id",
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/QATurnFeedbackRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "204": {
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
-        "summary": "Submit Turn Feedback",
-        "tags": [
-          "问答历史"
-        ]
-      }
-    },
     "/api/report/daily": {
       "get": {
         "description": "获取今日学习报告\n\n包含今日新掌握知识点数、复习时长、正确率、各题型正确率等。",
@@ -13137,33 +12864,6 @@
           }
         ],
         "summary": "Get Daily Report",
-        "tags": [
-          "学习报告"
-        ]
-      }
-    },
-    "/api/report/learning-metrics": {
-      "get": {
-        "description": "获取学习度量（阶段 3.14）\n\n返回四类度量与**数据质量说明**：\n\n- `retention`：保持率曲线（复习后 t 天还能回忆的比例）\n- `calibration`：校准曲线（自评说\"想起来了\"时是否真的想起来）\n- `lapses`：遗忘分布（反复忘的卡片，leech 候选）\n- `load` / `forecast`：未来到期量\n\n**每个曲线都带 `insufficient_data` 与 `min_sample`。** 这不是可选装饰：\n现场实测当前库里「间隔 > 0 的相邻复习对」为 0 条、自评样本为 0 条，\n若只返回曲线数据，前端会画出空图或由噪声决定的假图。\n`data_quality.notes` 直接给出面向用户的说明（缺什么、怎么才会有）。",
-        "operationId": "get_learning_metrics_api_report_learning_metrics_get",
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/LearningMetricsResponse"
-                }
-              }
-            },
-            "description": "Successful Response"
-          }
-        },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
-        "summary": "Get Learning Metrics",
         "tags": [
           "学习报告"
         ]
@@ -13407,71 +13107,9 @@
         ]
       }
     },
-    "/api/review/history": {
-      "get": {
-        "description": "获取复习历史（分页）\n\n按答题时间降序排列，最新的在前。",
-        "operationId": "get_review_history_api_review_history_get",
-        "parameters": [
-          {
-            "in": "query",
-            "name": "page",
-            "required": false,
-            "schema": {
-              "default": 1,
-              "minimum": 1,
-              "title": "Page",
-              "type": "integer"
-            }
-          },
-          {
-            "in": "query",
-            "name": "page_size",
-            "required": false,
-            "schema": {
-              "default": 20,
-              "maximum": 100,
-              "minimum": 1,
-              "title": "Page Size",
-              "type": "integer"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ReviewHistoryResponse"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
-        "summary": "Get Review History",
-        "tags": [
-          "复习"
-        ]
-      }
-    },
     "/api/review/quick/{note_id}": {
       "get": {
-        "description": "获取指定笔记的所有题目，用于快速复习\n\n返回该笔记下当前用户的所有 QuizItem，\n不区分是否到期，方便用户上传后立即复习。\n回收站笔记不可快速复习（D1 决策：404 语义与资料不存在一致）。",
+        "description": "获取指定笔记的所有题目，用于快速复习\n\n返回该笔记下当前用户的所有 QuizItem，\n不区分是否到期，方便用户上传后立即复习。\n回收站笔记不可快速复习（D1 决策：404 语义与资料不存在一致）。\n**影子题不返回**（生成中/未转正的新题对用户不存在，见模块 docstring）。",
         "operationId": "get_quick_review_api_review_quick__note_id__get",
         "parameters": [
           {
@@ -13519,7 +13157,7 @@
     },
     "/api/review/quick/{note_id}/submit": {
       "post": {
-        "description": "提交快速复习答案\n\n与普通复习提交不同，快速复习不受每日答题上限限制。\n用于\"立即学习\"场景，用户上传新文件后可立即复习。",
+        "description": "提交快速复习答案\n\n与普通复习提交不同，快速复习不受每日答题上限限制。\n用于\"立即学习\"场景，用户上传新文件后可立即复习。\n\n影子题（生成中/未转正）**拒绝**（409 `REVIEW_QUIZ_NOT_READY`）：\n静默成功会写出 `ReviewLog`，而转正删影子行时不会删它（NO ACTION 外键）\n⇒ 整笔转正回滚；同时\"作答一道用户看不见的题\"本身也不成立。",
         "operationId": "submit_quick_review_answer_api_review_quick__note_id__submit_post",
         "parameters": [
           {
@@ -13743,6 +13381,80 @@
           }
         ],
         "summary": "Patch Settings",
+        "tags": [
+          "设置"
+        ]
+      }
+    },
+    "/api/settings/backup-now": {
+      "post": {
+        "description": "触发一次备份（202：已触发，不代表已完成）\n\n两条路径：\n\n1. **优先 Celery**：`_dispatch_backup_task()` 派发既有的\n   `app.tasks.maintenance_tasks.backup_database`（Beat 每日 00:30 跑的\n   就是它），请求立即返回 `mode=\"queued\"` + 任务句柄；\n2. **broker 不可达时直连执行**：`run_scheduled_backup` 本来就是为\n   \"没有请求上下文的 Beat\"设计的同步函数，放进线程里跑一次即可。\n   它刻意不抛异常（返回 `ok=False` + error 字段），所以这里把\n   失败翻译成显式的 500 —— 用户点的是「立即备份」，静默失败\n   会让设置页的状态行永远不更新，比报错更糟。\n\n冷却：同一用户 60 秒内只受理一次（`BACKUP_NOW_COOLDOWN_SECONDS`）。\n备份是磁盘 I/O + `VACUUM INTO`，连点只会排队浪费写带宽。",
+        "operationId": "backup_now_api_settings_backup_now_post",
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BackupNowResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Backup Now",
+        "tags": [
+          "设置"
+        ]
+      }
+    },
+    "/api/settings/backup-status": {
+      "get": {
+        "description": "备份状态行（只读）\n\n状态全部来自 `backup_service` 的既有产物（快照目录 + `_verify.json`），\n不发明新存储。`status_summary` 里会做 `integrity_check` 与行数统计\n（对没有校验记录的旧快照现场补验），是同步的磁盘/SQLite 活，\n放进线程执行，不阻塞事件循环。",
+        "operationId": "get_backup_status_api_settings_backup_status_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BackupStatusResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get Backup Status",
+        "tags": [
+          "设置"
+        ]
+      }
+    },
+    "/api/settings/export-all": {
+      "get": {
+        "description": "导出当前用户的**全部**数据为 ZIP（JSONL × 8 + manifest.json）\n\n与 `GET /notes/export` 的分工：那边是**笔记正文**（给人读的 Markdown），\n这边是**全部数据资产**（给搬走/离线分析的 JSONL，字段名跟数据库列，\n向量列除外；复习记录全量）。内容与理由见\n`services/full_export_service.py` 的模块 docstring。\n\n文件名遵循 `docs/note-export.md` 的规则：`engramnote-full-export-<时间戳>`\n走 `build_content_disposition`（sanitize 由它内部统一处理，扩展名 `.zip`\n由本端点给出）。\n\n⚠️ `Content-Disposition` 不在 OpenAPI 契约里 —— 与单篇/批量笔记导出\n同一性质（HTTP 头是 latin-1，中文走 RFC 5987 双写），前端运行时从头里\n解析，见 `frontend/src/api/client.ts` 的 `downloadRequest`。",
+        "operationId": "export_all_data_api_settings_export_all_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Export All Data",
         "tags": [
           "设置"
         ]
@@ -13978,7 +13690,7 @@
     },
     "/api/understanding/ask/stream": {
       "post": {
-        "description": "RAG 问答流式接口（SSE）\n\n通过 Server-Sent Events 逐 token 返回 LLM 生成的回答，\n适合前端实时展示生成过程。\n\n流程：\n1. **解析/创建会话，读出最近 N 轮成功问答**（多轮，2026-11-13）\n2. 调用 rag_service.retrieve_context() 完成检索阶段（不调用 LLM）；\n   追问时的检索词是\"上一问 + 当前问\"拼接的（否则\"那它呢\"检索不到）\n3. 首事件下发 retrieval_status / provider / session_id / history_used\n4. 复用与 rag_answer() 一致的 system prompt 构建 messages\n   （有历史时在末尾追加\"事实以本轮资料为准\"的硬指令）\n5. 调用 llm_service.chat_stream() 流式生成回答\n6. 流式结束后发送 sources 与 done 事件，**并把这一轮落库**（成功/失败/中止三种都落）\n\nSSE 事件格式：\n- event: meta    data: {\"retrieval_status\": \"...\", \"provider\": \"...\", \"session_id\": \"...\", \"history_used\": 2}\n- event: token   data: {\"content\": \"...\"}                每个 token 片段\n- event: sources data: {\"sources\": [...], \"provider\": \"...\"}  流式结束后返回引用来源\n- event: done    data: {}                                结束标记\n- event: error   data: {\"message\": \"...\"}                异常情况",
+        "description": "RAG 问答流式接口（SSE）\n\n通过 Server-Sent Events 逐 token 返回 LLM 生成的回答，\n适合前端实时展示生成过程。\n\n流程：\n1. **解析/创建会话，读出最近 N 轮成功问答**（多轮，2026-11-13）\n2. 调用 rag_service.retrieve_context() 完成检索阶段（不调用 LLM）；\n   追问时的检索词是\"上一问 + 当前问\"拼接的（否则\"那它呢\"检索不到）\n3. 首事件下发 retrieval_status / provider / session_id / history_used / retrieved_any\n4. **有据分支**与非流式 `rag_answer()` **共享同一段硬性规则常量**\n   （`prompts.RAG_ANSWER_HARD_RULES`，A1 收口 2026-11-22），各端点只追加自己的输出格式段；\n   有历史时在末尾追加\"事实以本轮资料为准\"的硬指令\n5. 调用 llm_service.chat_stream() 流式生成回答\n6. 流式结束后发送 sources（带 `answer_grounded` + `citation_audit`）与 done 事件，\n   **并把这一轮落库**（成功/失败/中止三种都落，含 `prompt_version` 与引用审计）\n\nSSE 事件格式：\n- event: meta    data: {\"retrieval_status\": \"...\", \"provider\": \"...\", \"session_id\": \"...\", \"history_used\": 2}\n- event: token   data: {\"content\": \"...\"}                每个 token 片段\n- event: sources data: {\"sources\": [...], \"provider\": \"...\"}  流式结束后返回引用来源\n- event: done    data: {}                                结束标记\n- event: error   data: {\"message\": \"...\"}                异常情况",
         "operationId": "ask_question_stream_api_understanding_ask_stream_post",
         "requestBody": {
           "content": {
@@ -14671,7 +14383,7 @@
     },
     "/api/understanding/{note_id}/generate-questions": {
       "post": {
-        "description": "触发题目生成\n\n## `prompt_version`（A3′，2026-10-22）\n\n出题提示词有**三个并存版本**（`services/llm/prompts.py`）：\nv1 = 只有选择题/只有 easy（改造前的行为，仍是服务端默认）、\nv2 = 题型与难度可配、v3 = v2 + 出题质量规则。\n\n它们同时存在而不是\"改一次文本\"的原因有两个：① 改了默认版就再也拿不到\n旧版的产物，**对比实验做不了**；② `prompt_version` 会按版本分组\n（`PROMPT_VERSIONS`），分组报表才可能回答\"新版是不是更好\"。\n\n⚠️ 版本号写错时**不报错**、退回服务端默认版（见\n`prompts.question_session_prompt` 的说明）—— 出题是长任务，\n为参数写错整篇失败代价太大。所以这里也不做枚举校验。",
+        "description": "触发题目生成\n\n## `prompt_version`（A3′，2026-10-22；编号 2026-11-22 收口；B3 切版 2026-11-22）\n\n出题提示词有**四个并存版本**（`services/llm/prompts.py`）：\n\n| 参数 | 文本 | 用途 |\n|---|---|---|\n| `\"1\"` | v1：只有选择题 / 只有 easy（改造前的行为） | 历史对照，存量 2574 行 |\n| `\"4\"` | v2：题型与难度可配 | A3′ 对照组 |\n| `\"5\"` | v3：v2 + 出题质量规则 | A3′ 对照组 |\n| `\"6\"` | v4：`tested_point` + 难度三特征 + `shortfall` 出口 | **当前服务端默认** |\n\n`\"2\"` / `\"3\"` **不可用** —— 它们是 `rag_answer` 的版本号，版本号全局唯一。\n\n它们同时存在而不是\"改一次文本\"的原因有两个：① 改了默认版就再也拿不到\n旧版的产物，**对比实验做不了**；② `prompt_version` 会按版本分组\n（`PROMPT_VERSIONS`），分组报表才可能回答\"新版是不是更好\"。\n\n⚠️ 版本号写错时**不报错**、退回服务端默认版（见\n`prompts.question_session_prompt` 的说明）—— 出题是长任务，\n为参数写错整篇失败代价太大。所以这里也不做枚举校验。",
         "operationId": "generate_questions_api_understanding__note_id__generate_questions_post",
         "parameters": [
           {
@@ -14723,7 +14435,7 @@
             }
           },
           {
-            "description": "出题提示词版本（1/2/3）。留空用服务端默认版；A3′ 的三版对比靠它",
+            "description": "出题提示词版本（1/4/5/6）。留空用服务端默认版（现为 6）；A3′ 的三版对比靠它",
             "in": "query",
             "name": "prompt_version",
             "required": false,
@@ -14736,7 +14448,7 @@
                   "type": "null"
                 }
               ],
-              "description": "出题提示词版本（1/2/3）。留空用服务端默认版；A3′ 的三版对比靠它",
+              "description": "出题提示词版本（1/4/5/6）。留空用服务端默认版（现为 6）；A3′ 的三版对比靠它",
               "title": "Prompt Version"
             }
           }
@@ -15211,7 +14923,7 @@
     },
     "/ready": {
       "get": {
-        "description": "就绪检查端点（**readiness** 探针，含义见本模块 `/ready` 上方说明）\n\n判据只有一条：**数据库连得上且 schema 就绪**（用一次真实业务查询验证，\n而不是 `SELECT 1`）。就绪时 200，否则 **503**，两种情况的响应体形状相同。\n\n队列深度是**报告项**，不参与状态码：忙 ≠ 坏，详见上面\n\"队列深度为什么只报告、不决定就绪\"。\n\n**索引积压**（`index.pending_embeddings`：还没补向量的 chunk 数）同样是报告项：\n它说明检索质量暂时降级（这些内容只被 BM25 检索到），不说明实例坏了。\n\n不需要认证（探针不会带 Token），因此响应里只有稳定的状态与原因码，\n不含异常文本、库路径等内部信息。",
+        "description": "就绪检查端点（**readiness** 探针，含义见本模块 `/ready` 上方说明）\n\n判据只有一条：**数据库连得上且 schema 就绪**（用一次真实业务查询验证，\n而不是 `SELECT 1`）。就绪时 200，否则 **503**，两种情况的响应体形状相同。\n\n队列深度是**报告项**，不参与状态码：忙 ≠ 坏，详见上面\n\"队列深度为什么只报告、不决定就绪\"。\n\n**索引积压**（`index.pending_embeddings`：还没补向量的 chunk 数）同样是报告项：\n它说明检索质量暂时降级（这些内容只被 BM25 检索到），不说明实例坏了。\n\n**`checks` 里的三项（2026-11-23）**同样是报告项，且**各有独立的 status**：\n\n- `embedding_model_degraded`：当前生效的嵌入模型是否已降级（读 worker 落盘的\n  选择记录，不在 `/ready` 里现算内存）；\n- `chunks_missing_embedding`：一条向量都没有的 chunk 数（阈值\n  `ready_missing_embedding_warn_threshold`）；\n- `shadow_orphans`：影子孤儿三桶计数。\n\n三项都 `affects_readiness=False`：退化/脏数据 ≠ 不能干活，理由见各自 docstring。\n只有\"数据库连不上 / schema 没就绪\"才 503 —— 与队列深度、索引积压同一条判据。\n\n## 2026-11-25：这三项**不再是没人读的字段**\n\n改造前顶层 `status` 只由 `db_ok` 决定，于是三项算出来的 `backlog` /\n`degraded` / `orphaned` / `unknown` 没有任何消费方（实测三种缺向量态\n全部 200 + `ready`，而真库此刻模型就是降级的）。现在顶层是三态：\n\n- `ready`（200）：库可用且 `checks_warnings == 0`；\n- `warning`（**200**）：库可用但有非绿项，摘要见 `checks_summary`；\n- `not_ready`（503）：库不可达或 schema 未就绪。\n\n`warning` 仍是 200 是刻意的：退化/积压不该让实例被摘流量。\n\n不需要认证（探针不会带 Token），因此响应里只有稳定的状态与原因码，\n不含异常文本、库路径等内部信息。",
         "operationId": "readiness_check_ready_get",
         "responses": {
           "200": {
